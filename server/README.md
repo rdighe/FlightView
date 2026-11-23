@@ -11,6 +11,7 @@ and live position, the website (Workers KV `SITE`) and public share links. Sign-
 | `auth.js` | TripBook session check; `Dev <name>` sign-in when `ALLOW_DEV_AUTH` is on (local only). |
 | `api.js` | The `/api/*` routes and the Flight object (cleaning, distance, duration, status from the clock). |
 | `lookup.js` | AeroDataBox, adsbdb and adsb.lol, with timeouts and short caches. AeroDataBox answers are kept in D1 (`fv_adb_cache`) and shared by everyone asking about the same number (or aircraft) and date. |
+| `flightstats.js` | FlightStats number/date lookup and full leg details, with shared page caches. A single match is enriched automatically, as are the choices for a multi-leg number. |
 | `status.js` | The AeroDataBox quota rules, refreshing a flight, the inbound aircraft ("where's my plane"), connections, Open-Meteo weather. |
 | `alerts.js` | Push tokens, alert preferences and the every-5-minutes cron that refreshes flights and pushes alerts through Expo. |
 | `test/` | `node server/test/status.test.mjs` (from the repo root): mapping against real, anonymised AeroDataBox responses, quota, connection and alert rules. |
@@ -19,7 +20,7 @@ and live position, the website (Workers KV `SITE`) and public share links. Sign-
 | `bcbp.js`, `mime.js` | The IATA boarding-pass barcode (BCBP) reader, and a small MIME reader for email (multipart, quoted-printable, base64, charsets). |
 | `inbox.js` | The `email()` handler for `flights@foodscape.blog`: matches the sender to an account, adds the flights, logs to `fv_inbox`. |
 | `friends.js` | Friends' flights: sharing by email or invite link, following, alerts per friend, `friendWatchers(env, userId)` for push. |
-| `tests/` | `node --test` (run in `server/`): the booking parser on synthetic airline and agency emails, BCBP, pass.json, MIME. |
+| `tests/` | `node --test tests/*.test.js` (run in `server/`): FlightStats lookup/detail enrichment and the booking parser on synthetic airline and agency emails, BCBP, pass.json, MIME. |
 
 ## Endpoints
 
@@ -39,6 +40,14 @@ Signed in: `GET|POST /api/flights`, `PATCH|DELETE /api/flights/:id`, `POST /api/
 Shapes of the rest are in `../SPEC.md`; extras:
 `from`/`to` may be sent as IATA codes (`"LHR"`), `/api/live` also returns `position.on_ground` and `aircraft.name`,
 and TripBook drafts can have `from`/`to` null when neither the trip nor the lookup names the airports.
+
+**Flight details on add (web and iOS).** Number/date lookup fetches each FlightStats leg's detail page when the number
+page supplies only a schedule, including when there is exactly one match. Available scheduled, estimated and actual
+times, status, airline, terminals, gates, baggage and aircraft are returned before saving. This initial lookup applies
+to historical and future dates independently of the live-refresh window below. Detail pages are cached and reused;
+if details are unavailable, the schedule remains usable. The provider must publish the data: route-only adsbdb
+fallbacks still require manual times. Both clients use the same API, so deploying this server change enables it for
+the website and installed iOS app without an Expo update.
 
 Live status and alerts:
 - `GET /api/flights/:id/inbound` → `{state}`: `known` (with `inbound` leg, `turn_min`, `min_turn` 45/75, `short`,
