@@ -1,0 +1,27 @@
+name = "flightview"
+main = "worker.js"
+compatibility_date = "2024-11-01"
+workers_dev = true
+
+# Flights and share links (schema.sql).
+[[d1_databases]]
+binding = "DB"
+database_name = "flightview"
+database_id = "67c14602-8f23-4c77-a76f-5fd17c19c06d"
+
+# Website files, uploaded by tools/deploy-web.mjs.
+[[kv_namespaces]]
+binding = "SITE"
+id = "a698ebced4384faea7dd5bb3e0dc6479"
+
+# Sign-in is TripBook's: sessions are checked with its GET /api/me, and "Import from TripBook" reads its trips.
+[[services]]
+binding = "TRIPBOOK"
+service = "tripbook"
+
+[vars]
+# Other sites that host the web app (CORS for the API).
+ALLOWED_ORIGINS = "https://foodscape.blog,https://www.foodscape.blog"
+TRIPBOOK_ORIGIN = "https://tripbook.rohandighe1.workers.dev"
+# AERODATABOX_KEY (optional, RapidAPI) is a Worker secret: wrangler secret put AERODATABOX_KEY
+# ALLOW_DEV_AUTH is never set here; it is only for `wrangler dev` (see README).
