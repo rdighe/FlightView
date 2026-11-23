@@ -10,16 +10,22 @@
 //   PATCH  /api/flights/:id               -> {flight}
 //   DELETE /api/flights/:id               -> {ok}
 //   POST   /api/flights/import {flights}  -> {added, skipped}
-//   POST   /api/flights/:id/refresh       -> {flight}
+//   POST   /api/flights/:id/refresh       -> {flight}                        (status.js: quota rules)
+//   GET    /api/flights/:id/inbound       -> {state, inbound?, turn_min?, ...} where the aircraft flies in from
 //   POST   /api/flights/:id/share         -> {url}
 //   DELETE /api/flights/:id/share         -> {ok}
 //   GET    /api/lookup?number=&date=      -> {candidates, source}
 //   GET    /api/live/:id                  -> {position, aircraft} | {position: null}
 //   GET    /api/tripbook-flights          -> {drafts}
+//   GET    /api/weather?lat=&lon=&at=     -> {weather}                       Open-Meteo, cached
+//   POST|DELETE /api/push-tokens {token}   -> {ok}                            alerts.js
+//   GET|PUT /api/alerts                    -> {prefs, devices}                alerts.js
 //   DELETE /api/me                        delete all of this user's FlightView data
 import { authenticate, tripbook } from './auth.js';
 import { airportByIata, airportByIcao, aircraftName, callsignFor, distanceKm, localToUtc, parseFlightNumber, searchAirlines, searchAirports } from './data.js';
-import { aerodataboxLookup, blankFlight, durationMin, livePosition, lookupFlight, UpstreamError } from './lookup.js';
+import { blankFlight, durationMin, livePosition, lookupFlight, UpstreamError } from './lookup.js';
+import { inboundFor, refreshFlight, weatherAt } from './status.js';
+import { alertsApi, deleteAlertData } from './alerts.js';
 
 const MAX_IMPORT = 2000;
 const json = (o, status = 200, extra = {}) => new Response(JSON.stringify(o), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...extra } });
@@ -77,17 +83,6 @@ function normalize(b, prev = {}) {
 }
 const depKey = f => f.sched_dep || f.est_dep || f.date;
 
-/** Status from the clock alone (no flight-data key): scheduled, departed or landed by the best times we have. */
-function clockStatus(f, now = Date.now()) {
-  if (f.status === 'cancelled' || f.status === 'diverted') return f.status;
-  const dep = Date.parse(f.act_dep || f.est_dep || f.sched_dep), arr = Date.parse(f.act_arr || f.est_arr || f.sched_arr);
-  if (isFinite(arr) && now >= arr) return 'landed';
-  if (isFinite(dep) && now >= dep) return 'departed';
-  if (isFinite(dep)) return f.est_dep && f.sched_dep && Date.parse(f.est_dep) - Date.parse(f.sched_dep) >= 15 * 6e4 ? 'delayed' : 'scheduled';
-  const today = new Date(now).toISOString().slice(0, 10), yesterday = new Date(now - 864e5).toISOString().slice(0, 10);
-  return f.date > today ? 'scheduled' : f.date < yesterday ? 'landed' : 'unknown';
-}
-
 /* ---------- storage ---------- */
 
 const loadFlight = async (env, me, id) => {
@@ -100,27 +95,6 @@ async function saveFlight(env, me, f) {
   f.updated = Date.now();
   await env.DB.prepare('UPDATE fv_flights SET dep_utc = ?, data = ?, updated = ? WHERE flight_id = ? AND user_id = ?')
     .bind(depKey(f), JSON.stringify(f), f.updated, f.id, me.id).run();
-  return f;
-}
-
-/* ---------- live status ---------- */
-
-/** Fresh times, gates and status for one flight (AeroDataBox when there is a key, else the clock). */
-async function refresh(env, f) {
-  if (env.AERODATABOX_KEY && f.number && f.date) {
-    let legs = [];
-    try { legs = await aerodataboxLookup(env, f.number, f.date, 60); }
-    catch (e) { if (!(e instanceof UpstreamError)) throw e; console.error(e.message); } // fall back to the clock below
-    const leg = legs.find(l => l.from.iata === f.from?.iata && l.to.iata === f.to?.iata) || legs.find(l => l.from.iata === f.from?.iata) || (legs.length === 1 ? legs[0] : null);
-    if (leg) {
-      for (const k of ['sched_dep', 'sched_arr', 'est_dep', 'est_arr', 'act_dep', 'act_arr', 'status', 'distance_km', 'duration_min']) if (leg[k] != null) f[k] = leg[k];
-      for (const k of ['dep_terminal', 'dep_gate', 'arr_terminal', 'arr_gate', 'baggage']) if (leg[k]) f[k] = leg[k];
-      if (leg.aircraft) f.aircraft = { name: leg.aircraft.name || f.aircraft?.name || '', code: f.aircraft?.code || '', reg: leg.aircraft.reg || f.aircraft?.reg || '' };
-      if (leg.to.iata !== f.to?.iata && leg.status === 'diverted') f.status = 'diverted';
-      return f;
-    }
-  }
-  f.status = clockStatus(f);
   return f;
 }
 
@@ -202,7 +176,7 @@ export async function handleApi(req, env, url) {
 
   try {
     if (path[0] === 'me' && M === 'DELETE') {
-      await env.DB.batch([env.DB.prepare('DELETE FROM fv_shares WHERE user_id = ?').bind(me.id), env.DB.prepare('DELETE FROM fv_flights WHERE user_id = ?').bind(me.id)]);
+      await env.DB.batch([...deleteAlertData(env, me.id), env.DB.prepare('DELETE FROM fv_shares WHERE user_id = ?').bind(me.id), env.DB.prepare('DELETE FROM fv_flights WHERE user_id = ?').bind(me.id)]);
       return json({ ok: true });
     }
 
@@ -216,6 +190,14 @@ export async function handleApi(req, env, url) {
     }
 
     if (path[0] === 'tripbook-flights' && M === 'GET') return json({ drafts: await tripbookDrafts(env, me) });
+
+    if (path[0] === 'weather' && M === 'GET') {
+      const lat = num(url.searchParams.get('lat'), -90, 90), lon = num(url.searchParams.get('lon'), -180, 180), at = time(url.searchParams.get('at'));
+      if (lat == null || lon == null || !at) return err(400, 'Send lat, lon and at');
+      return json({ weather: await weatherAt(env, lat, lon, at) }, 200, { 'Cache-Control': 'private, max-age=900' });
+    }
+
+    if (path[0] === 'push-tokens' || path[0] === 'alerts') return await alertsApi(req, env, me, path);
 
     if (path[0] === 'live' && path[1] && M === 'GET') {
       const f = await loadFlight(env, me, path[1]);
@@ -284,7 +266,8 @@ export async function handleApi(req, env, url) {
       if (M === 'GET') return json({ flight: f });
     }
 
-    if (sub === 'refresh' && M === 'POST') return json({ flight: await saveFlight(env, me, await refresh(env, f)) });
+    if (sub === 'refresh' && M === 'POST') return json({ flight: await saveFlight(env, me, await refreshFlight(env, f)) });
+    if (sub === 'inbound' && M === 'GET') return json(await inboundFor(env, f));
 
     if (sub === 'share') {
       if (M === 'POST') {

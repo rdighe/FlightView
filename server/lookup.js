@@ -2,7 +2,8 @@
 //   - AeroDataBox (RapidAPI, only with the AERODATABOX_KEY secret): schedules, live times, terminals, gates, aircraft.
 //   - adsbdb (free, no key): the route a callsign usually flies, for adding flights without AeroDataBox.
 //   - adsb.lol (free, no key): where a callsign's aircraft is right now.
-// Upstream answers are cached briefly with the Cache API, and upstream errors never reach the client verbatim.
+// Upstream answers are cached briefly (AeroDataBox's in D1 too, shared by everyone; see adbGet), and upstream errors
+// never reach the client verbatim.
 import { airportByIata, airportByIcao, aircraftName, callsignFor, distanceKm, parseFlightNumber } from './data.js';
 
 const UA = 'FlightView/1.0 (+https://flightview.rohandighe1.workers.dev)';
@@ -11,7 +12,7 @@ const ADB_HOST = 'aerodatabox.p.rapidapi.com';
 /** Thrown when a service fails; the API turns it into a plain 502. */
 export class UpstreamError extends Error {}
 
-async function getJson(url, headers = {}, timeout = 8000) {
+export async function getJson(url, headers = {}, timeout = 8000) {
   let r;
   try { r = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json', ...headers }, signal: AbortSignal.timeout(timeout) }); }
   catch (e) { throw new UpstreamError(`${new URL(url).host}: ${e.name}`); }
@@ -23,7 +24,7 @@ async function getJson(url, headers = {}, timeout = 8000) {
 /* A small read-through cache: this isolate's memory first, then the Cache API (shared by isolates in a data centre, but a
    no-op on workers.dev, hence the memory layer). Cache API keys must be URLs, so keys become synthetic ones. */
 const memory = new Map();
-async function cached(key, ttl, load) {
+export async function cached(key, ttl, load) {
   const m = memory.get(key);
   if (m && m.until > Date.now()) return m.v;
   const cache = globalThis.caches?.default, req = new Request(`https://cache.flightview.internal/${encodeURIComponent(key)}`);
@@ -39,7 +40,17 @@ async function cached(key, ttl, load) {
   return v;
 }
 
-const iso = t => { const n = typeof t === 'number' ? t : Date.parse(String(t || '').trim().replace(' ', 'T')); return isFinite(n) ? new Date(n).toISOString().replace(/\.\d{3}Z$/, 'Z') : null; };
+/* Times to "2026-11-23T23:30:00Z". AeroDataBox writes them as "2026-11-23 23:30Z" (utc) and "2026-11-23 16:30-07:00" (local):
+   a space, no seconds, so they are parsed field by field rather than trusting Date.parse with non-ISO strings. */
+const TIME_RE = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?$/i;
+export function parseTime(t) {
+  if (typeof t === 'number') return isFinite(t) ? t : NaN;
+  const m = TIME_RE.exec(String(t || '').trim()); if (!m) return NaN;
+  const [, y, mo, d, h, mi, sec = '0', z = 'Z'] = m;
+  const off = /^z$/i.test(z) ? 0 : (z[0] === '-' ? -1 : 1) * (+z.slice(1, 3) * 60 + +z.slice(-2));
+  return Date.UTC(+y, +mo - 1, +d, +h, +mi, +sec) - off * 6e4;
+}
+const iso = t => { const n = parseTime(t); return isFinite(n) ? new Date(n).toISOString().replace(/\.\d{3}Z$/, 'Z') : null; };
 const str = v => (v == null ? '' : String(v)).trim();
 
 /** A complete Flight draft with every field present, so clients see one shape. */
@@ -109,35 +120,97 @@ function adbFlight(f, date) {
   const p = parseFlightNumber(f.number);
   const sched_dep = adbTime(d, 'scheduledTime'), sched_arr = adbTime(a, 'scheduledTime');
   let status = ADB_STATUS[f.status] || 'unknown';
-  const est_dep = adbTime(d, 'revisedTime') || adbTime(d, 'predictedTime'), est_arr = adbTime(a, 'revisedTime') || adbTime(a, 'predictedTime');
+  // revisedTime is the airline's latest gate time, predictedTime AeroDataBox's own model; runwayTime is wheels up or down,
+  // but while a flight is still in the air the arrival runwayTime is an estimate (seen on real responses), so it only
+  // counts as actual once the flight has arrived.
+  const gone = /^(departed|en-route|arrived|diverted)$/.test(status), there = status === 'arrived';
+  const est_dep = adbTime(d, 'revisedTime') || adbTime(d, 'predictedTime');
+  const est_arr = adbTime(a, 'revisedTime') || (there ? null : adbTime(a, 'runwayTime')) || adbTime(a, 'predictedTime');
+  const act_dep = gone ? adbTime(d, 'runwayTime') || adbTime(d, 'revisedTime') : null, act_arr = there ? adbTime(a, 'runwayTime') || adbTime(a, 'revisedTime') : null;
   if (status === 'scheduled' && est_dep && sched_dep && Date.parse(est_dep) - Date.parse(sched_dep) >= 15 * 6e4) status = 'delayed';
-  const model = str(f.aircraft?.model), reg = str(f.aircraft?.reg);
+  const model = str(f.aircraft?.model), reg = str(f.aircraft?.reg).toUpperCase();
   const al = f.airline || {};
+  const loc = f.location && isFinite(f.location.lat) && isFinite(f.location.lon) ? f.location : null;
   return blankFlight({
     number: p?.number || str(f.number).replace(/\s/g, ''), date: (str(d.scheduledTime?.local || d.scheduledTimeLocal).slice(0, 10)) || date,
     airline: al.name || al.iata ? { iata: str(al.iata) || p?.iata || '', icao: str(al.icao) || p?.icao || '', name: str(al.name) } : null,
-    from, to, sched_dep, sched_arr, est_dep, est_arr, act_dep: adbTime(d, 'runwayTime'), act_arr: adbTime(a, 'runwayTime'),
+    from, to, sched_dep, sched_arr, est_dep, est_arr, act_dep, act_arr,
     dep_terminal: str(d.terminal), dep_gate: str(d.gate), arr_terminal: str(a.terminal), arr_gate: str(a.gate), baggage: str(a.baggageBelt),
     status, aircraft: model || reg ? { name: model, code: '', reg } : null,
     distance_km: distanceKm(from, to) ?? (isFinite(f.greatCircleDistance?.km) ? Math.round(f.greatCircleDistance.km) : null),
-    duration_min: durationMin(sched_dep, sched_arr), source: 'aerodatabox'
+    duration_min: durationMin(sched_dep, sched_arr), source: 'aerodatabox',
+    // Not part of the stored Flight: used by the inbound-aircraft lookup.
+    _callsign: str(f.callSign).replace(/\s/g, ''), _codeshare: f.codeshareStatus === 'IsCodeshared',
+    _position: loc ? { lat: loc.lat, lon: loc.lon, alt_ft: loc.pressureAltitude?.feet ?? loc.altitude?.feet ?? null, gs_kt: loc.groundSpeed?.kt ?? null,
+      track: loc.trueTrack?.deg ?? null, on_ground: false, at: iso(loc.reportedAtUtc) } : null
   });
 }
 
-/** Every leg AeroDataBox knows for this number and local departure date (codeshare copies dropped). */
-export async function aerodataboxLookup(env, number, date, ttl = 120) {
-  const p = parseFlightNumber(number); if (!p) return [];
-  const url = `https://${ADB_HOST}/flights/number/${encodeURIComponent(p.number)}/${date}?withAircraftImage=false&withLocation=false`;
-  const list = await cached(`adb:${p.number}:${date}`, ttl, () => getJson(url, { 'X-RapidAPI-Key': env.AERODATABOX_KEY, 'X-RapidAPI-Host': ADB_HOST }, 10000));
+/* AeroDataBox calls cost quota, so every answer is kept and shared: by everyone asking about the same flight number and
+   date (or registration and date), across isolates (D1 table fv_adb_cache), with concurrent requests sharing one fetch.
+   The caller says how old an answer may be (see refreshTtl in status.js). Failures are remembered for 10 minutes, so a
+   broken key or an exhausted quota is not hammered. */
+const ADB_ERR_TTL = 600;
+const adbMemory = new Map(), adbInflight = new Map();
+async function adbGet(env, path, maxAge) {
+  const key = 'adb:' + path, now = Date.now();
+  const fresh = e => e && now - e.at < (e.err ? Math.min(maxAge, ADB_ERR_TTL) : maxAge) * 1000;
+  const use = e => { if (e.err) throw new UpstreamError(e.err); return e.v; };
+  let e = adbMemory.get(key);
+  if (fresh(e)) return use(e);
+  if (adbInflight.has(key)) return use(await adbInflight.get(key));
+  const job = (async () => {
+    const row = env.DB && await env.DB.prepare('SELECT body, fetched FROM fv_adb_cache WHERE key = ?').bind(key).first().catch(() => null);
+    if (row) { const b = JSON.parse(row.body); const hit = { v: b.v ?? null, err: b.err || '', at: row.fetched }; if (fresh(hit)) return hit; }
+    const base = env.AERODATABOX_BASE || `https://${ADB_HOST}`; // AERODATABOX_BASE only for local tests against fixtures
+    let out;
+    try { out = { v: await getJson(base + path, { 'X-RapidAPI-Key': env.AERODATABOX_KEY, 'X-RapidAPI-Host': ADB_HOST }, 10000), err: '', at: Date.now() }; }
+    catch (x) { if (!(x instanceof UpstreamError)) throw x; out = { v: null, err: x.message, at: Date.now() }; }
+    if (env.DB) await env.DB.prepare('INSERT OR REPLACE INTO fv_adb_cache (key, body, fetched) VALUES (?, ?, ?)').bind(key, JSON.stringify({ v: out.v, err: out.err || undefined }), out.at).run().catch(e => console.error('adb cache', e.message));
+    return out;
+  })();
+  adbInflight.set(key, job);
+  try { e = await job; } finally { adbInflight.delete(key); }
+  if (adbMemory.size > 500) adbMemory.clear();
+  adbMemory.set(key, e);
+  return use(e);
+}
+/** When the shared answer for this number and date was fetched (ms), or null. */
+export const adbFetchedAt = (number, date) => adbMemory.get(`adb:${numberPath(number, date)}`)?.at ?? null;
+
+const numberPath = (number, date) => `/flights/number/${encodeURIComponent(number)}/${date}?withAircraftImage=false&withLocation=false`;
+function adbLegs(list, date, byNumber) {
+  let all = (Array.isArray(list) ? list : []).map(f => f && adbFlight(f, date)).filter(Boolean);
+  // A number can come back as the operating flight plus codeshare copies; keep the operator's, unless the number asked
+  // for is itself a codeshare (then its copies are all there is).
+  // By registration, every marketing number of each leg comes back too (LH 454 as OS 7325, UA 8829, ...): same rule.
+  if (all.some(x => !x._codeshare)) all = all.filter(x => !x._codeshare);
+  // "Both" date matching also returns legs that only arrive on that date; keep the ones departing on it when there are any.
+  if (byNumber && all.some(x => x.date === date)) all = all.filter(x => x.date === date);
   const seen = new Set(), out = [];
-  for (const f of Array.isArray(list) ? list : []) {
-    if (f?.codeshareStatus === 'IsCodeshared') continue;
-    const x = adbFlight(f, date); if (!x) continue;
+  for (const x of all.sort((a, b) => String(a.sched_dep).localeCompare(String(b.sched_dep)))) {
     const k = `${x.from.iata}-${x.to.iata}-${x.sched_dep}`; if (seen.has(k)) continue;
     seen.add(k); out.push(x);
   }
   return out;
 }
+const publicLeg = ({ _callsign, _codeshare, _position, ...x }) => x;
+
+/** Every leg AeroDataBox knows for this number and local departure date, in departure order (WN1234 can have several).
+ *  maxAge: how old a shared answer may be, in seconds. */
+export async function aerodataboxLookup(env, number, date, maxAge = 120) {
+  const p = parseFlightNumber(number); if (!p) return [];
+  return adbLegs(await adbGet(env, numberPath(p.number, date), maxAge), date, true).map(publicLeg);
+}
+
+/** What one aircraft (by registration) flies on a local date, with its position when airborne, for "where's my plane". */
+export async function aerodataboxByReg(env, reg, date, maxAge = 300) {
+  const r = String(reg || '').toUpperCase().replace(/[^A-Z0-9-]/g, ''); if (!r) return [];
+  return adbLegs(await adbGet(env, `/flights/reg/${encodeURIComponent(r)}/${date}?withAircraftImage=false&withLocation=true`, maxAge), date, false);
+}
+
+/** Drop shared answers older than three days (run from the cron). */
+export const pruneAdbCache = env => env.DB.prepare('DELETE FROM fv_adb_cache WHERE fetched < ?').bind(Date.now() - 3 * 864e5).run();
 
 /** Lookup used by /api/lookup and TripBook import: AeroDataBox when there is a key, else adsbdb. */
 export async function lookupFlight(env, number, date) {
@@ -150,9 +223,9 @@ export async function lookupFlight(env, number, date) {
 
 /* ---------- adsb.lol ---------- */
 
-/** Where the aircraft flying this callsign is now, or null. */
-export async function livePosition(callsign) {
-  const j = await cached(`adsblol:${callsign}`, 20, () => getJson(`https://api.adsb.lol/v2/callsign/${encodeURIComponent(callsign)}`, {}, 6000));
+/** Where the aircraft flying this callsign (or with this registration, by = 'reg') is now, or null. */
+export async function livePosition(callsign, by = 'callsign') {
+  const j = await cached(`adsblol:${by}:${callsign}`, 20, () => getJson(`https://api.adsb.lol/v2/${by}/${encodeURIComponent(callsign)}`, {}, 6000));
   const ac = (j?.ac || []).filter(a => isFinite(a.lat) && isFinite(a.lon)).sort((x, y) => (x.seen_pos ?? 99) - (y.seen_pos ?? 99))[0];
   if (!ac) return null;
   const now = isFinite(j.now) ? j.now : Date.now(), ground = ac.alt_baro === 'ground';

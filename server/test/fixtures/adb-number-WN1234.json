@@ -1,0 +1,71 @@
+[
+ {
+  "greatCircleDistance": {
+   "meter": 1290482.99,
+   "km": 1290.48,
+   "mile": 801.87,
+   "nm": 696.81,
+   "feet": 4233868.08
+  },
+  "departure": {
+   "airport": {
+    "icao": "MMSD",
+    "iata": "SJD",
+    "name": "San Jos\u00e9 del Cabo Los Cabos",
+    "shortName": "Los Cabos",
+    "municipalityName": "San Jos\u00e9 del Cabo",
+    "location": {
+     "lat": 23.1518,
+     "lon": -109.721
+    },
+    "countryCode": "MX",
+    "timeZone": "America/Mazatlan"
+   },
+   "scheduledTime": {
+    "utc": "2026-11-23 23:30Z",
+    "local": "2026-11-23 16:30-07:00"
+   },
+   "terminal": "2",
+   "quality": [
+    "Basic"
+   ]
+  },
+  "arrival": {
+   "airport": {
+    "icao": "KSAN",
+    "iata": "SAN",
+    "name": "San Diego",
+    "shortName": "San Diego",
+    "municipalityName": "San Diego",
+    "location": {
+     "lat": 32.7336,
+     "lon": -117.19
+    },
+    "countryCode": "US",
+    "timeZone": "America/Los_Angeles"
+   },
+   "scheduledTime": {
+    "utc": "2026-11-24 01:45Z",
+    "local": "2026-11-23 17:45-08:00"
+   },
+   "predictedTime": {
+    "utc": "2026-11-24 02:13Z",
+    "local": "2026-11-23 18:13-08:00"
+   },
+   "terminal": "1",
+   "quality": [
+    "Basic"
+   ]
+  },
+  "lastUpdatedUtc": "2026-09-30 07:04Z",
+  "number": "WN 1234",
+  "status": "Unknown",
+  "codeshareStatus": "Unknown",
+  "isCargo": false,
+  "airline": {
+   "name": "Southwest Airlines",
+   "iata": "WN",
+   "icao": "SWA"
+  }
+ }
+]
