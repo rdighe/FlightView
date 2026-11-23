@@ -145,6 +145,7 @@ async function startApp() {
   if (firstLoad) $('#panelBody').innerHTML = '<div class="loading" aria-live="polite"><span></span>Loading your flights…</div>';
   else render();
   apiFetch('/api/config').then(c => { CONFIG = c; LSJ.set('fv:c:config', c); }).catch(() => {});
+  postNative({ type: 'push' }); // the iPhone app answers with window.fvPushToken(token) when notifications are allowed
   await loadFlights(true);
   const id = new URLSearchParams(location.search).get('flight'); if (id && FLIGHTS.some(f => f.id === id)) openDetail(id, { replace: true });
   setInterval(tick, 30000); document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && tick(true));
@@ -231,6 +232,17 @@ function drawMap() {
     }
     if (!SHARED) hit();
   }
+  // The open flight's inbound aircraft, while it is in the air: its route in thin ink and the plane in ink.
+  const inb = sel && INBOUND[sel.id]?.data;
+  if (inb?.state === 'known' && inb.airborne) {
+    const p = inboundPos(inb);
+    if (p) {
+      line(p.pts, { color: ink, weight: 1.6, opacity: .55, dashArray: '0.1 7', lineCap: 'round', interactive: false });
+      const ib = inb.inbound;
+      L.marker([p.lat, p.lon], { icon: L.divIcon({ className: '', html: `<div class="plane inbound" style="--hdg:${(p.hdg ?? bearing(p.pts[0], p.pts[p.pts.length - 1])).toFixed(0)}deg">${ic('jet')}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] }), zIndexOffset: 900, keyboard: false, interactive: false, title: `Your plane: ${prettyNo(ib.number)} from ${codeOf(ib.from)}` }).addTo(liveLayer);
+      const k = codeOf(ib.from); if (!visits.has(k)) visits.set(k, { a: ib.from, n: 0 });
+    }
+  }
   for (const [k, v] of visits) {
     const r = 3 + Math.min(6, Math.sqrt(v.n) * 1.3), hot = upAp.has(k);
     SHIFTS.forEach(s => L.circleMarker([v.a.lat, v.a.lon + s], { radius: r, color: hot ? accent : ink, weight: hot ? 2 : 1.4, fillColor: ground, fillOpacity: 1, opacity: hot ? 1 : .6, interactive: false }).addTo(apLayer));
@@ -244,6 +256,7 @@ function fitView(animate = true) {
   let fl = sel ? [sel] : TAB === 'up' ? FLIGHTS.filter(f => isUpcoming(f) && !cancelled(f)) : TAB === 'past' ? FLIGHTS.filter(f => !isUpcoming(f)) : FLIGHTS;
   if (!fl.length) fl = FLIGHTS;
   const pts = fl.filter(f => okPt(f.from) && okPt(f.to)).flatMap(f => arc(f.from, f.to));
+  const inb = sel && INBOUND[sel.id]?.data; if (inb?.state === 'known' && inb.airborne && okPt(inb.inbound.from)) pts.push([inb.inbound.from.lat, inb.inbound.from.lon]);
   map.invalidateSize();
   const pad = desktop() ? { paddingTopLeft: [$('#panel').getBoundingClientRect().right + 40, 90], paddingBottomRight: [80, 50] }
     : { paddingTopLeft: [28, 80 + safeTop()], paddingBottomRight: [28, panelShown() + 28] };
@@ -313,7 +326,7 @@ function onPanelClick(e) {
   const act = a.dataset.act, f = FLIGHTS.find(x => x.id === DETAIL);
   ({ add: () => addFlightSheet(), csv: () => importCSV(), tripbook: () => importTripBook(), passport: () => openPassport(),
     back: () => closeDetail(), refresh: () => refreshFlight(f, true), share: () => shareFlight(f), ics: () => exportICS(f),
-    edit: () => flightForm(f), del: () => deleteFlight(f), unshare: () => unshareFlight(f) })[act]?.();
+    edit: () => flightForm(f), del: () => deleteFlight(f), unshare: () => unshareFlight(f), airport: () => airportSheet(f, a.dataset.side) })[act]?.();
 }
 
 /* ---------- boarding passes ---------- */
@@ -374,11 +387,12 @@ function renderTab() {
   if (TAB === 'up') {
     const up = FLIGHTS.filter(f => isUpcoming(f, t));
     if (!up.length) { body.innerHTML = emptyState('up'); return; }
-    const [next, ...rest] = up; let html = heroPass(next), month = '';
+    const conn = new Map(connections().map(c => [c.a.id, c]));
+    const [next, ...rest] = up; let html = heroPass(next) + (conn.has(next.id) ? connStrip(conn.get(next.id)) : ''), month = '';
     for (const f of rest) {
       const m = fmtDate(depT(f), f.from?.tz, { month: 'long', year: 'numeric' });
       if (m !== month) { html += `${month ? '</div>' : ''}<h3 class="group">${esc(m)}</h3><div class="stubs">`; month = m; }
-      html += stub(f);
+      html += stub(f) + (conn.has(f.id) ? connStrip(conn.get(f.id)) : '');
     }
     if (month) html += '</div>';
     body.innerHTML = html + `<p class="panel-foot">${up.length} upcoming ${up.length === 1 ? 'flight' : 'flights'}</p>`;
@@ -399,6 +413,7 @@ function openDetail(id, { replace, fromPop } = {}) {
   renderDetail(); drawMap(); fitView(); $('#panelBody').scrollTop = 0;
   const f = FLIGHTS.find(x => x.id === id);
   if (f && !SHARED && active(f) && now() - (LAST_REFRESH[id] || 0) > 60000) refreshFlight(f);
+  if (f && !SHARED) { loadInbound(f); loadWeather(f); }
   setTimeout(() => $('#panelBody .detail-back')?.focus({ preventScroll: true }), 50);
 }
 function closeDetail({ fromPop } = {}) {
@@ -417,7 +432,7 @@ function timeBlock(f, side) {
   const cell = (k, v) => `<div class="tf"><small>${k}</small><b>${esc(v || '—')}</b></div>`;
   return `<section class="tblock" aria-label="${dep ? 'Departure' : 'Arrival'}">
     <div class="tb-head">${ic(dep ? 'takeoff' : 'landing', 'sm')}<span class="mono-cap">${dep ? 'Departure' : 'Arrival'}</span><span class="tb-ap">${esc(codeOf(ap))}</span></div>
-    <div class="tb-name">${esc(ap?.name || cityOf(ap))}</div>
+    ${SHARED ? `<div class="tb-name">${esc(ap?.name || cityOf(ap))}</div>` : `<button class="tb-name" data-act="airport" data-side="${side}" aria-label="${esc(`${ap?.name || cityOf(ap)}: airport details`)}">${esc(ap?.name || cityOf(ap))}</button>`}
     <div class="tb-time"><b>${fmtTime(shown, tz)}</b>${dl}</div>
     <div class="tb-sub">${esc(kind)} · ${esc(fmtDate(shown, tz))}${tzl ? ' · ' + esc(tzl) : ''}${isFinite(sched) && (isFinite(act) || isFinite(est)) && Math.abs(fin(act, est) - sched) >= 60000 ? ` · <s>${fmtTime(sched, tz)}</s>` : ''}</div>
     <div class="tb-cells">${cell('Term', dep ? f.dep_terminal : f.arr_terminal)}${cell('Gate', dep ? f.dep_gate : f.arr_gate)}${dep ? cell('Boards', fmtTime(boardT(f), tz)) : cell('Belt', f.baggage)}</div>
@@ -461,6 +476,7 @@ function detailHTML(f, ro) {
     <div class="live-line"><b data-cd="${esc(f.id)}">${esc(cd.main)}</b>${cd.sub ? `<span>${esc(cd.sub)}</span>` : ''}</div>
     ${progress(f)}
     <div class="tblocks">${timeBlock(f, 'dep')}${timeBlock(f, 'arr')}</div>
+    ${ro ? '' : connCards(f) + planeCard(f) + wxCard(f)}
     ${tzn || re ? `<div class="notes-line">${tzn ? `<p>${ic('tz', 'sm')}${esc(tzn)}</p>` : ''}${re ? `<p>${ic('moon', 'sm')}${esc(re)}</p>` : ''}</div>` : ''}
     <div class="facts">
       ${fact('Duration', dur(blockMin(f), true))}${fact('Distance', fmtDist(distOf(f)))}
@@ -538,12 +554,209 @@ async function tick(force) {
     if (ph === 'air') redraw = true;
   }
   if (redraw && !force) { drawMap(); if (DETAIL) { const f = FLIGHTS.find(x => x.id === DETAIL); const p = $('.prog'); if (f && p) p.outerHTML = progress(f); } }
+  const open = DETAIL && FLIGHTS.find(x => x.id === DETAIL); if (open) { loadInbound(open); loadWeather(open); }
 }
 function sendReminders() {
   if (!NATIVE) return;
   const soon = FLIGHTS.filter(f => !cancelled(f) && depT(f) > now() - HOUR && depT(f) < now() + 60 * DAY).slice(0, 25);
-  postNative({ type: 'reminders', flights: soon.map(f => ({ id: f.id, number: prettyNo(f.number), from: codeOf(f.from), to: codeOf(f.to), fromCity: cityOf(f.from), toCity: cityOf(f.to),
+  // serverAlerts: the server pushes boarding, gate and delay alerts to this phone, so the app leaves those out.
+  postNative({ type: 'reminders', serverAlerts: PUSH, flights: soon.map(f => ({ id: f.id, number: prettyNo(f.number), from: codeOf(f.from), to: codeOf(f.to), fromCity: cityOf(f.from), toCity: cityOf(f.to),
     dep: depT(f), sched_dep: T(f.sched_dep) || null, board: boardT(f), boardLocal: fmtTime(boardT(f), f.from?.tz), depLocal: fmtTime(depT(f), f.from?.tz), gate: f.dep_gate || '', terminal: f.dep_terminal || '', status: f.status || '' })) });
+}
+
+/* ================= connections ================= */
+/* Two flights in a row where the first lands where the second leaves (or in the same city: JFK and LGA, LHR and LGW) within
+   24 h. The usual minimum connection time is 45 min domestic, 75 min international and 90 min with an airport change;
+   the layover uses estimated or actual times when there are any. The server's alerts use the same rules (status.js). */
+const METROS = ['JFK LGA EWR', 'LHR LGW STN LTN LCY SEN', 'CDG ORY BVA', 'NRT HND', 'IAD DCA BWI', 'ORD MDW', 'SFO OAK SJC', 'LAX BUR LGB SNA ONT',
+  'MXP LIN BGY', 'SVO DME VKO', 'GRU CGH VCP', 'GIG SDU', 'PVG SHA', 'PEK PKX', 'ICN GMP', 'KIX ITM UKB', 'ARN BMA NYO', 'FCO CIA', 'IAH HOU', 'DFW DAL',
+  'MIA FLL', 'EZE AEP', 'IST SAW', 'YYZ YTZ', 'BKK DMK', 'KUL SZB', 'TPE TSA', 'CGK HLP', 'DXB DWC', 'BRU CRL', 'OSL TRF', 'TLV SDV', 'MEX NLU'].map(s => s.split(' '));
+function connections(list = FLIGHTS) {
+  const fl = list.filter(f => !cancelled(f) && okPt(f.from) && okPt(f.to)).sort((a, b) => depT(a) - depT(b)), out = [];
+  for (let i = 0; i + 1 < fl.length; i++) {
+    const a = fl[i], b = fl[i + 1], x = codeOf(a.to), y = codeOf(b.from);
+    const change = x !== y && (METROS.some(m => m.includes(x) && m.includes(y)) || (!!a.to.city && a.to.city === b.from.city && a.to.country === b.from.country));
+    if (x !== y && !change) continue;
+    const gap = (depT(b) - arrT(a)) / MIN; if (gap > 24 * 60 || gap < -12 * 60) continue;
+    const intl = new Set([a.from.country, a.to.country, b.from.country, b.to.country].filter(Boolean)).size > 1, mct = change ? 90 : intl ? 75 : 45;
+    out.push({ a, b, gap, mct, change, intl, risk: gap < 0 ? 'missed' : gap < mct ? 'tight' : gap < mct + 30 ? 'short' : 'ok', live: [a.est_arr, a.act_arr, b.est_dep, b.act_dep].some(Boolean) });
+  }
+  return out;
+}
+const RISK = { missed: { k: 'bad', t: 'Missed' }, tight: { k: 'bad', t: 'Tight' }, short: { k: 'late', t: 'Short' }, ok: { k: 'ok', t: 'Comfortable' } };
+const connKind = c => (c.change ? 'with an airport change' : c.intl ? 'for an international connection' : 'for a domestic connection');
+const connWhy = c => (c.risk === 'missed' ? `You land ${dur(-c.gap)} after it leaves` : c.risk === 'ok' ? `About ${c.mct} min is usual ${connKind(c)}`
+  : `${c.risk === 'tight' ? 'Under' : 'Close to'} the ${c.mct} min usual ${connKind(c)}`);
+const connWhere = c => (c.change ? `${codeOf(c.a.to)}→${codeOf(c.b.from)}` : codeOf(c.a.to));
+/* Between two cards in the list: a thread from one pass to the next with the layover and how risky it is. */
+function connStrip(c) {
+  const r = RISK[c.risk], done = phase(c.b) !== 'before' && phase(c.b) !== 'boarding';
+  const label = `Connection in ${connWhere(c)}: ${c.risk === 'missed' ? 'missed' : dur(c.gap) + ' to connect'}${done ? '' : `, ${r.t.toLowerCase()}. ${connWhy(c)}`}`;
+  return `<div class="conn ${c.risk}" role="note" aria-label="${esc(label)}"><span class="conn-rail" aria-hidden="true"></span>
+    <span class="mono-cap">${c.change ? 'Change' : 'Connection'} · ${esc(connWhere(c))}</span>
+    <b class="conn-time">${c.risk === 'missed' ? '−' + esc(dur(-c.gap)) : esc(dur(c.gap))}</b>${done ? '' : `<span class="pill ${r.k} sm"><i aria-hidden="true"></i>${r.t}</span>`}</div>`;
+}
+/* In flight detail: the flight before (arriving into this one) and after (leaving from where this one lands). */
+function connCards(f) {
+  return connections().filter(c => c.a.id === f.id || c.b.id === f.id).map(c => {
+    const next = c.a.id === f.id, o = next ? c.b : c.a, r = RISK[c.risk], done = phase(c.b) !== 'before' && phase(c.b) !== 'boarding';
+    const when = next ? `Leaves ${codeOf(o.from)} ${fmtTime(depT(o), o.from?.tz)}` : `Lands ${codeOf(o.to)} ${fmtTime(arrT(o), o.to?.tz)}`;
+    const said = c.risk === 'missed' ? `With the ${c.live ? 'latest' : 'scheduled'} times you land ${dur(-c.gap)} after it leaves.`
+      : `${dur(c.gap)} to connect${c.change ? `, changing from ${codeOf(c.a.to)} to ${codeOf(c.b.from)}` : ` in ${codeOf(c.a.to)}`}. ${connWhy(c)}${c.live && !done ? ', using the latest times' : ''}.`;
+    return `<button class="conn-card ${c.risk}" data-open="${esc(o.id)}" aria-label="${esc(`${next ? 'Next flight' : 'Arriving on'} ${prettyNo(o.number)} ${codeOf(o.from)} to ${codeOf(o.to)}. ${said}`)}">
+      <div class="cc-top">${ic('connect', 'sm')}<span class="mono-cap">${next ? 'Connecting to' : 'Connecting from'}</span><span class="grow"></span>${done ? '' : `<span class="pill ${r.k} sm"><i aria-hidden="true"></i>${r.t}</span>`}</div>
+      <div class="cc-main"><span class="stub-route"><b>${esc(codeOf(o.from))}</b><i aria-hidden="true"></i><b>${esc(codeOf(o.to))}</b></span><span class="cc-no mono">${esc(prettyNo(o.number) || '')}</span>${ic('chev-r', 'sm')}</div>
+      <p class="cc-say">${esc(said)}</p><p class="cc-when">${esc(when)}</p></button>`;
+  }).join('');
+}
+
+/* ================= where's my plane ================= */
+/* For a flight within 24 h: the aircraft's previous flight into this airport, when it lands, and whether that leaves the
+   usual turnaround (45 min narrowbody, 75 min widebody) before this departure. GET /api/flights/:id/inbound. */
+const INBOUND = {};
+const inboundDue = f => CONFIG.liveStatus && !SHARED && !cancelled(f) && /^(before|boarding)$/.test(phase(f)) && depT(f) - now() < DAY;
+async function loadInbound(f, force) {
+  if (!f || !inboundDue(f)) return;
+  const c = INBOUND[f.id]; if (c && (c.busy || (!force && now() - c.at < 5 * MIN))) return;
+  INBOUND[f.id] = { ...c, busy: true };
+  try { INBOUND[f.id] = { at: now(), data: await apiFetch(`/api/flights/${f.id}/inbound`) }; }
+  catch (e) { INBOUND[f.id] = { at: now(), data: c?.data, error: e.message }; }
+  if (DETAIL === f.id) { patch('#planeCard', planeCard(f)); drawMap(); if (!c?.data && INBOUND[f.id].data?.airborne) fitView(); }
+}
+function planeCard(f) {
+  if (!inboundDue(f)) return '<div id="planeCard" hidden></div>';
+  const c = INBOUND[f.id], d = c?.data, tz = f.from?.tz;
+  const head = (reg = '') => `<div class="pc-head">${ic('plane', 'sm')}<span class="mono-cap">Your plane</span><span class="grow"></span>${reg ? `<span class="pc-reg mono">${esc(reg)}</span>` : ''}</div>`;
+  const shell = (body, reg, cls = '') => `<section class="plane-card ${cls}" id="planeCard" aria-label="Your plane">${head(reg)}${body}</section>`;
+  if (!d) return shell(c?.error ? `<p class="pc-quiet">Couldn't check where your plane is right now.</p>` : '<p class="pc-quiet"><span class="spinner"></span>Finding where your plane is coming from…</p>');
+  if (d.state === 'unknown') return shell(d.reg ? '<p class="pc-quiet">Where this aircraft flies in from isn\'t known yet. Check again closer to departure.</p>'
+    : '<p class="pc-quiet">The airline hasn\'t assigned an aircraft yet. It usually shows up on the day of the flight.</p>', d.reg);
+  if (d.state === 'first') return shell(`<p class="pc-say">Your plane starts its day here: it isn't flying in from anywhere before your flight.</p>`, d.reg);
+  if (d.state !== 'known') return '<div id="planeCard" hidden></div>';
+  const ib = d.inbound, arr = fin(T(ib.act_arr), T(ib.est_arr), T(ib.sched_arr)), landed = isFinite(T(ib.act_arr)) || /^(landed|arrived)$/.test(ib.status);
+  const late = d.arr_delay_min, lateTxt = !isFinite(late) || late === null ? '' : Math.abs(late) < 5 ? 'on time' : late > 0 ? `${dur(late)} late` : `${dur(-late)} early`;
+  const where = `${esc(cityOf(ib.from))} (${esc(codeOf(ib.from))})`;
+  const say = landed ? `Your plane flew in from ${where} and landed at <b class="mono">${fmtTime(arr, tz)}</b>${lateTxt ? ` <span class="delay ${late >= 5 ? 'late' : 'ok'}">${esc(lateTxt)}</span>` : ''}.`
+    : `Your plane is coming from ${where}, landing <b class="mono">${fmtTime(arr, tz)}</b>${lateTxt ? ` <span class="delay ${late >= 5 ? 'late' : 'ok'}">${esc(lateTxt)}</span>` : ''}.`;
+  const status = landed ? 'At the gate' : d.airborne ? 'In the air' : isFinite(T(ib.est_dep)) || isFinite(T(ib.sched_dep)) ? `Leaves ${codeOf(ib.from)} ${fmtTime(fin(T(ib.act_dep), T(ib.est_dep), T(ib.sched_dep)), ib.from?.tz)}` : '';
+  // The turnaround: time on the ground before this flight leaves, against what the type usually needs.
+  const turn = Math.round((depT(f) - arr) / MIN), need = d.min_turn, short = turn < need;
+  const scale = Math.max(turn, need) * 1.35 || 1, w = v => `${Math.max(0, Math.min(100, v / scale * 100)).toFixed(1)}%`;
+  const turnTxt = turn <= 0 ? `It lands ${dur(-turn)} after your scheduled departure` : `${dur(turn)} on the ground before you leave`;
+  return shell(`<p class="pc-say">${say}</p>
+    <div class="pc-facts"><span><small>Flight</small><b class="mono">${esc(prettyNo(ib.number) || '—')}</b></span><span><small>From</small><b class="mono">${esc(codeOf(ib.from))}</b></span><span><small>Now</small><b>${esc(status || '—')}</b></span></div>
+    <div class="pc-turn ${short ? 'short' : ''}" role="img" aria-label="${esc(`${turnTxt}; about ${need} minutes is usual for this aircraft`)}">
+      <div class="pt-track"><span style="width:${w(Math.max(0, turn))}"></span><i style="left:${w(need)}"></i></div>
+      <div class="pt-legend"><b>${esc(turnTxt)}</b><small>${need} min usual for a ${d.wide ? 'widebody' : 'narrowbody'}</small></div></div>
+    ${short ? `<p class="pc-warn">${ic('alert', 'sm')}<span>Short turnaround: the crew needs about ${need} min to get the plane ready, so your departure may slip${turn > 0 ? ` by around ${dur(need - turn)}` : ''}.</span></p>` : ''}
+    ${d.airborne ? `<p class="pc-quiet">${ic('pin', 'sm')}Shown on the map${d.position ? '' : ', estimated from its times'}.</p>` : ''}`, d.reg, short ? 'short' : '');
+}
+/* Where the inbound plane is now: its reported position, else estimated along its route by the clock. */
+function inboundPos(d) {
+  const ib = d.inbound; if (!okPt(ib.from) || !okPt(ib.to)) return null;
+  const pts = arc(ib.from, ib.to), dep = fin(T(ib.act_dep), T(ib.est_dep), T(ib.sched_dep)), arr = fin(T(ib.est_arr), T(ib.sched_arr));
+  if (d.position && isFinite(d.position.lat)) { let lon = d.position.lon; const ref = pts[Math.round(pts.length / 2)][1]; while (lon - ref > 180) lon -= 360; while (lon - ref < -180) lon += 360; return { lat: d.position.lat, lon, hdg: d.position.track, pts, live: true }; }
+  const fr = Math.max(0, Math.min(1, (now() - dep) / (arr - dep || 1))), p = gcAt(ib.from, ib.to, fr), q = gcAt(ib.from, ib.to, Math.min(1, fr + 0.01));
+  return { lat: p[0], lon: p[1], hdg: bearing(p, q), pts, fr };
+}
+
+/* ================= weather (Open-Meteo through /api/weather) ================= */
+const WX = {};
+const WMO = c => (c == null ? ['cloud', 'No forecast'] : c === 0 ? ['sun', 'Clear'] : c === 1 ? ['sun', 'Mostly clear'] : c === 2 ? ['cloud-sun', 'Partly cloudy'] : c === 3 ? ['cloud', 'Overcast']
+  : c <= 48 ? ['fog', 'Fog'] : c <= 57 ? ['rain', 'Drizzle'] : c <= 65 ? ['rain', c >= 65 ? 'Heavy rain' : c >= 63 ? 'Rain' : 'Light rain'] : c <= 67 ? ['rain', 'Freezing rain']
+  : c <= 77 ? ['snow', c >= 75 ? 'Heavy snow' : 'Snow'] : c <= 82 ? ['rain', 'Showers'] : c <= 86 ? ['snow', 'Snow showers'] : ['storm', c >= 96 ? 'Thunderstorm, hail' : 'Thunderstorms']);
+const wxIcon = w => { const [i] = WMO(w.code); return !w.is_day && (i === 'sun') ? 'moon' : !w.is_day && i === 'cloud-sun' ? 'cloud-moon' : i; };
+const wxKey = (a, t) => `${(+a.lat).toFixed(1)},${(+a.lon).toFixed(1)},${Math.round(t / HOUR)}`;
+const wxDue = (f, t) => !SHARED && isFinite(t) && t > now() - 3 * HOUR && t < now() + 15 * DAY && !cancelled(f);
+async function loadWeather(f) {
+  const jobs = [[f.from, depT(f)], [f.to, arrT(f)]].filter(([a, t]) => okPt(a) && wxDue(f, t));
+  await Promise.all(jobs.map(async ([a, t]) => {
+    const k = wxKey(a, t), c = WX[k]; if (c && (c.busy || now() - c.at < 30 * MIN)) return;
+    WX[k] = { ...c, busy: true };
+    try { WX[k] = { at: now(), w: (await apiFetch(`/api/weather?lat=${a.lat}&lon=${a.lon}&at=${iso(Math.round(t / HOUR) * HOUR)}`)).weather }; }
+    catch { WX[k] = { at: now(), w: c?.w, err: true }; }
+  }));
+  if (jobs.length && DETAIL === f.id) patch('#wxCard', wxCard(f));
+}
+const temp = c => (PREF.units === 'mi' ? `${Math.round(c * 9 / 5 + 32)}°F` : `${Math.round(c)}°C`);
+const wind = k => (PREF.units === 'mi' ? `${Math.round(k * 0.621371)} mph` : `${Math.round(k)} km/h`);
+function wxSide(a, t, label) {
+  const c = WX[wxKey(a, t)], w = c?.w;
+  const head = `<span class="mono-cap">${esc(codeOf(a))} · ${label}</span>`;
+  if (!w) return `<div class="wx-side">${head}<p class="wx-none">${c?.err ? 'Forecast unavailable right now' : c && !c.busy ? 'No forecast for this time yet' : 'Loading the forecast…'}</p></div>`;
+  const [, words] = WMO(w.code);
+  return `<div class="wx-side">${head}<div class="wx-main">${ic(wxIcon(w), 'wx-ic')}<b class="mono">${w.temp_c == null ? '—' : esc(temp(w.temp_c))}</b></div>
+    <span class="wx-words">${esc(words)}</span><small>${[w.precip_prob != null ? `Rain ${Math.round(w.precip_prob)}%` : '', w.wind_kmh != null ? `Wind ${wind(w.wind_kmh)}` : ''].filter(Boolean).join(' · ')}</small>
+    <small class="wx-at">${esc(fmtTime(t, a.tz))} local</small></div>`;
+}
+function wxCard(f) {
+  const d = depT(f), a = arrT(f), dep = okPt(f.from) && wxDue(f, d) && /^(before|boarding)$/.test(phase(f)), arr = okPt(f.to) && wxDue(f, a);
+  if (!dep && !arr) return '<div id="wxCard" hidden></div>';
+  return `<section class="wx" id="wxCard" aria-label="Weather"><div class="wx-sides">${dep ? wxSide(f.from, d, 'Departure') : ''}${arr ? wxSide(f.to, a, 'Arrival') : ''}</div>
+    <p class="wx-credit">Forecast from Open-Meteo</p></section>`;
+}
+function patch(sel, html) { const el = $('#panelBody ' + sel); if (el) el.outerHTML = html; }
+
+/* ================= airport details ================= */
+function airportSheet(f, side) {
+  const dep = side === 'dep', ap = dep ? f.from : f.to; if (!ap) return;
+  const s = stats(''), home = s.home && s.home !== codeOf(ap) ? s.apInfo.get(s.home) : null, tz = ap.tz || DEVICE_TZ, t = now();
+  const off = tzOffset(t, tz) / HOUR, offTxt = `UTC${off >= 0 ? '+' : '−'}${Math.floor(Math.abs(off))}${Math.abs(off) % 1 ? ':' + String(Math.round(Math.abs(off) % 1 * 60)).padStart(2, '0') : ''}`;
+  const diff = (tzOffset(t, tz) - tzOffset(t, DEVICE_TZ)) / HOUR;
+  const cell = (k, v, sub = '') => `<div class="aps-f"><small>${k}</small><b>${esc(v || '—')}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</div>`;
+  const q = encodeURIComponent(ap.name || `${codeOf(ap)} airport`);
+  const mine = dep ? [cell('Terminal', f.dep_terminal), cell('Gate', f.dep_gate), cell('Departs', fmtTime(depT(f), tz))] : [cell('Terminal', f.arr_terminal), cell('Gate', f.arr_gate), cell('Belt', f.baggage)];
+  const t0 = dep ? depT(f) : arrT(f), w = WX[wxKey(ap, t0)]?.w;
+  openSheet({ title: codeOf(ap), left: 'Done',
+    body: `<div class="aps-head"><b class="mono">${esc(codeOf(ap))}</b><div><h3>${esc(ap.name || cityOf(ap))}</h3><span>${esc([ap.city, regionName(ap.country)].filter(Boolean).join(', '))}</span></div></div>
+      <div class="aps-grid">
+        ${cell('Local time', fmtTime(t, tz), `${fmtDate(t, tz)}${Math.abs(diff) >= .25 ? ` · ${diff > 0 ? '+' : '−'}${Math.abs(diff) % 1 ? Math.abs(diff).toFixed(1) : Math.abs(diff)} h from you` : ' · same as you'}`)}
+        ${cell('Time zone', `${tzName(t, tz)} · ${offTxt}`, tz)}
+      </div>
+      <h4 class="aps-sub">This flight · ${dep ? 'departure' : 'arrival'}</h4>
+      <div class="aps-cells">${mine.join('')}</div>
+      ${w ? `<p class="aps-wx">${ic(wxIcon(w), 'sm')}<span>${esc(WMO(w.code)[1])}${w.temp_c != null ? `, ${esc(temp(w.temp_c))}` : ''} at ${esc(fmtTime(t0, tz))}</span></p>` : ''}
+      ${home && okPt(home) && okPt(ap) ? `<p class="aps-home">${ic('globe', 'sm')}<span>${esc(fmtDist(gcKm(home, ap)))} from ${esc(codeOf(home))}, your home airport</span></p>` : s.home === codeOf(ap) ? `<p class="aps-home">${ic('globe', 'sm')}<span>Your home airport: you've left from here most often</span></p>` : ''}
+      <div class="menu-list">
+        <a class="menu-item" href="https://maps.apple.com/?q=${q}&ll=${ap.lat},${ap.lon}" target="_blank" rel="noopener">${ic('pin')}<span>Open in Apple Maps</span>${ic('external', 'sm')}</a>
+        <a class="menu-item" href="https://www.google.com/maps/search/?api=1&query=${q}" target="_blank" rel="noopener">${ic('pin')}<span>Open in Google Maps</span>${ic('external', 'sm')}</a>
+      </div>` });
+}
+
+/* ================= push alerts (iPhone app) ================= */
+/* The iPhone app gets an Expo push token and hands it to the page (window.fvPushToken); the page registers it with the
+   server, which then pushes gate, delay, takeoff, landing, boarding and connection alerts while the app is closed. The
+   app's own local reminders stay, minus the ones the server now sends. */
+let PUSH = !!LS.get('fv:push');
+window.fvPushToken = async token => {
+  if (!token || !/^(Exponent|Expo)PushToken\[/.test(token)) return;
+  try { await apiFetch('/api/push-tokens', { method: 'POST', body: JSON.stringify({ token, platform: 'ios' }) }); LS.set('fv:push', token); PUSH = true; sendReminders(); } catch {}
+};
+window.fvOpenFlight = async id => { if (!FLIGHTS.some(f => f.id === id)) await loadFlights(); if (FLIGHTS.some(f => f.id === id)) openDetail(id); };
+const ALERTS = [['gate', 'Gate and terminal', 'When they are assigned or change'], ['delay', 'Delays', 'Late by 15 min or more, or the estimate moves'],
+  ['cancel', 'Cancellations and diversions', ''], ['depart', 'Takeoff', 'When your flight leaves the ground'], ['land', 'Landing and bags', 'With the baggage belt when known'],
+  ['boarding', 'Boarding reminder', 'About 40 min before departure, with the gate'], ['connection', 'Connections at risk', 'When a delay makes a connection tight']];
+function alertsGroup() {
+  return `<div class="sheet-sep"><span>Alerts</span></div>
+    <div class="set-group alerts" id="alertsGroup" aria-busy="true">
+      <div class="al-intro">${ic('bell')}<div><p>Alerts come to the FlightView iPhone app, even when it's closed, for flights in the next day and while you're in the air.</p><small class="al-dev" id="alertsDev">Checking your devices…</small></div></div>
+      ${ALERTS.map(([k, l, sub]) => `<label class="set-row al-row"><span>${l}${sub ? `<small>${sub}</small>` : ''}</span><input type="checkbox" class="switch" data-alert="${k}" checked disabled></label>`).join('')}
+    </div>`;
+}
+async function mountAlerts(api) {
+  const g = api.el.querySelector('#alertsGroup'); if (!g) return;
+  const show = r => {
+    g.removeAttribute('aria-busy');
+    g.querySelectorAll('[data-alert]').forEach(x => { x.checked = r.prefs?.[x.dataset.alert] !== false; x.disabled = false; });
+    g.querySelector('#alertsDev').textContent = r.devices ? `Sending to ${r.devices === 1 ? (NATIVE && PUSH ? 'this iPhone' : 'your iPhone') : `${r.devices} iPhones`}.`
+      : NATIVE ? 'Allow notifications for FlightView in iOS Settings to get them on this iPhone.' : 'No iPhone yet: open FlightView on your iPhone and allow notifications.';
+  };
+  try { show(await apiFetch('/api/alerts')); } catch { g.querySelector('#alertsDev').textContent = "Couldn't load your alert settings. Try again in a moment."; return; }
+  g.addEventListener('change', async e => {
+    const x = e.target.closest('[data-alert]'); if (!x) return;
+    try { await apiFetch('/api/alerts', { method: 'PUT', body: JSON.stringify({ prefs: { [x.dataset.alert]: x.checked, clock: PREF.clock } }) }); }
+    catch (err) { x.checked = !x.checked; toast(err.message); }
+  });
 }
 
 /* ================= add / edit ================= */
@@ -603,12 +816,28 @@ function findStep(api, prev = {}) {
   api.el.querySelector('[data-csv]').onclick = () => { api.close(); importCSV(); };
   api.el.querySelector('[data-tb]').onclick = () => { api.close(); importTripBook(); };
 }
+/* More than one match: every leg of a multi-leg number (WN1234 can be BWI → MDW → DEN → OAK) or every route the number is
+   known to fly, with its times local to each airport, so the person picks the one they are on. */
 function pickStep(api, cands, prev) {
   api.title('Choose your flight');
-  api.set(`<p class="sheet-text">${cands.length} flights match ${esc(prev.number)} on ${esc(fmtDate(Date.parse(prev.date + 'T12:00:00Z'), 'UTC', { weekday: 'long', day: 'numeric', month: 'long' }))}.</p>
-    <div class="stubs">${cands.map((c, i) => `<button class="stub" data-i="${i}"><div class="stub-main"><div class="stub-route"><b>${esc(codeOf(c.from))}</b><i aria-hidden="true"></i><b>${esc(codeOf(c.to))}</b></div>
-      <div class="stub-meta"><span class="mono">${esc(prettyNo(c.number))}</span><span>${c.sched_dep ? `${fmtTime(T(c.sched_dep), c.from?.tz)} – ${fmtTime(T(c.sched_arr), c.to?.tz)}` : 'Time to confirm'}</span></div><div class="stub-cities">${esc(cityOf(c.from))} to ${esc(cityOf(c.to))}</div></div>
-      <div class="stub-tab" aria-hidden="true">${ic('chev-r')}</div></button>`).join('')}</div>
+  const list = [...cands].sort((x, y) => (T(x.sched_dep) || 0) - (T(y.sched_dep) || 0));
+  const timed = list.every(c => isFinite(T(c.sched_dep))), n = list.length, day = fmtDate(Date.parse(prev.date + 'T12:00:00Z'), 'UTC', { weekday: 'long', day: 'numeric', month: 'long' });
+  const row = (c, i) => {
+    const d = T(c.sched_dep), a = T(c.sched_arr), plus = isFinite(d) && isFinite(a) ? routeBits(c).plus : 0;
+    const zones = isFinite(d) && c.from?.tz !== c.to?.tz && tzName(d, c.from?.tz) !== tzName(a, c.to?.tz);
+    const times = isFinite(d) ? `${fmtTime(d, c.from?.tz)}${zones ? ` <small>${esc(tzName(d, c.from.tz))}</small>` : ''} – ${isFinite(a) ? fmtTime(a, c.to?.tz) + plusDays(plus) : '--:--'}${zones && isFinite(a) ? ` <small>${esc(tzName(a, c.to.tz))}</small>` : ''}` : 'Time to confirm';
+    const extra = [isFinite(d) && isFinite(a) ? dur((a - d) / MIN, true) : '', c.aircraft?.name, c.dep_terminal && `Terminal ${c.dep_terminal}`].filter(Boolean).join(' · ');
+    const label = `${timed ? `Leg ${i + 1} of ${n}` : `Route ${i + 1} of ${n}`}: ${prettyNo(c.number)} ${cityOf(c.from)} to ${cityOf(c.to)}${isFinite(d) ? `, departs ${fmtTime(d, c.from?.tz)}, arrives ${isFinite(a) ? fmtTime(a, c.to?.tz) : ''} local time` : ''}`;
+    return `<button class="stub leg" data-i="${cands.indexOf(c)}" aria-label="${esc(label)}"><div class="stub-main"><div class="stub-route"><b>${esc(codeOf(c.from))}</b><i aria-hidden="true"></i><b>${esc(codeOf(c.to))}</b></div>
+      <div class="stub-meta"><span class="leg-times">${times}</span></div><div class="stub-cities">${esc(cityOf(c.from))} to ${esc(cityOf(c.to))}${extra ? ` · ${esc(extra)}` : ''}</div></div>
+      <div class="stub-tab" aria-hidden="true"><small>${timed ? 'LEG' : 'ROUTE'}</small><b>${i + 1}</b><small>OF ${n}</small></div></button>`;
+  };
+  // Between legs of one flight number: where it stops and for how long.
+  const stop = (x, y) => { const g = (T(y.sched_dep) - T(x.sched_arr)) / MIN; return timed && codeOf(x.to) === codeOf(y.from) && g > 0 && g < 12 * 60
+    ? `<div class="conn plain" aria-hidden="true"><span class="conn-rail"></span><span class="mono-cap">Stop · ${esc(codeOf(x.to))}</span><b class="conn-time">${esc(dur(g))}</b></div>` : ''; };
+  api.set(`<p class="sheet-text">${timed ? `${esc(prettyNo(prev.number))} flies ${n} legs on ${esc(day)}. Choose the one you're on; add the others the same way.` : `${n} routes match ${esc(prettyNo(prev.number))}. Choose yours; you'll add the time next.`}</p>
+    ${timed ? '<p class="form-hint">Times are local to each airport.</p>' : ''}
+    <div class="stubs legs">${list.map((c, i) => (i ? stop(list[i - 1], c) : '') + row(c, i)).join('')}</div>
     <button class="btn wide" data-back style="margin-top:14px">Search again</button>`);
   api.el.querySelector('.stubs').onclick = e => { const b = e.target.closest('[data-i]'); if (b) detailsStep(api, cands[+b.dataset.i], prev); };
   api.el.querySelector('[data-back]').onclick = () => findStep(api, prev);
@@ -1009,16 +1238,18 @@ function settingsSheet() {
         <div class="set-row"><span>Distance</span>${seg('units', [['km', 'km'], ['mi', 'mi']], PREF.units)}</div>
         <div class="set-row"><span>Clock</span>${seg('clock', [['24', '24 h'], ['12', '12 h']], PREF.clock)}</div>
         ${NATIVE ? `<label class="set-row"><span>Lock with Face ID</span><input type="checkbox" class="switch" name="lock" ${lockOn ? 'checked' : ''}></label>` : ''}</div>
+      ${alertsGroup()}
       <div class="menu-list">${row('data-x="csv"', 'download', 'Export all flights', 'A CSV file, in the same columns as a Flighty export')}
         ${row('data-x="tb"', 'external', 'Open TripBook', 'Plan trips with the same account')}
         ${row('data-x="out"', 'signout', 'Sign out', HOSTED ? 'Signs you out of TripBook on this site too' : '')}
         ${row('data-x="del"', 'trash', 'Delete FlightView data', 'Removes all your flights. Your TripBook account stays.', 'danger')}</div>
-      <p class="quiet center">Map data and tiles © OpenStreetMap contributors. Routes from adsbdb, positions from adsb.lol, airports from mwgg/Airports, airlines from OpenFlights.</p>`,
+      <p class="quiet center">Map data and tiles © OpenStreetMap contributors. Routes from adsbdb, positions from adsb.lol, weather from Open-Meteo, airports from mwgg/Airports, airlines from OpenFlights.</p>`,
     mount: api => {
+      mountAlerts(api);
       api.el.addEventListener('change', e => {
         const t = e.target; if (t.name === 'theme') { LS.set('fv:theme', t.value); applyTheme(t.value); }
         if (t.name === 'units') { LS.set('fv:units', t.value); render(); }
-        if (t.name === 'clock') { LS.set('fv:clock', t.value); render(); }
+        if (t.name === 'clock') { LS.set('fv:clock', t.value); render(); apiFetch('/api/alerts', { method: 'PUT', body: JSON.stringify({ prefs: { clock: t.value } }) }).catch(() => {}); }
         if (t.name === 'lock') { postNative({ type: 'lock', enabled: t.checked }); window.fvNative = { ...(window.fvNative || {}), lock: t.checked }; }
       });
       api.el.addEventListener('click', async e => {
