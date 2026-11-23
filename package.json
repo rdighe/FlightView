@@ -1,0 +1,15 @@
+{
+  "name": "flightview",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "data": "node tools/build-data.mjs",
+    "deploy:web": "npm run build && node tools/deploy-web.mjs",
+    "deploy:server": "cd server && wrangler deploy",
+    "export:foodscape": "npm run build && node tools/export-web.mjs ../foodscape.blog/public/travel/flightview"
+  },
+  "devDependencies": {
+    "wrangler": "^4.166.0"
+  }
+}
