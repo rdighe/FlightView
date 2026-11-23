@@ -25,3 +25,8 @@ ALLOWED_ORIGINS = "https://foodscape.blog,https://www.foodscape.blog"
 TRIPBOOK_ORIGIN = "https://tripbook.rohandighe1.workers.dev"
 # AERODATABOX_KEY (optional, RapidAPI) is a Worker secret: wrangler secret put AERODATABOX_KEY
 # ALLOW_DEV_AUTH is never set here; it is only for `wrangler dev` (see README).
+
+# Every 5 minutes: refresh flights within 24 h of departure or in the air (within the AeroDataBox quota rules in
+# status.js) and push alerts to the iPhone app (alerts.js).
+[triggers]
+crons = ["*/5 * * * *"]

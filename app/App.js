@@ -1,7 +1,7 @@
 // FlightView iOS app: a native shell around the bundled FlightView web app (app/web/bundle.js).
 // Native extras: Google and Apple sign-in through TripBook's server (FlightView uses TripBook accounts), an optional
-// Face ID lock (off by default), local notifications for flights, the share sheet, saving files (calendar, CSV,
-// passport card) and opening links in the right app.
+// Face ID lock (off by default), local notifications for flights, push alerts from the server (an Expo push token the
+// web app registers), the share sheet, saving files (calendar, CSV, passport card) and opening links in the right app.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Linking, Platform, Pressable, Share, StyleSheet, Text, View } from 'react-native';
 import { WebView } from 'react-native-webview';
@@ -9,6 +9,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import * as LocalAuthentication from 'expo-local-authentication';
 import * as Notifications from 'expo-notifications';
+import Constants from 'expo-constants';
 import * as FS from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import * as SplashScreen from 'expo-splash-screen';
@@ -42,25 +43,34 @@ async function notificationsAllowed() {
   return perm.canAskAgain ? (await Notifications.requestPermissionsAsync()).granted : false;
 }
 
+// The Expo push token for server alerts (gate, delay, takeoff, landing, boarding, connections), or null. It needs the
+// EAS project id, which `eas init` writes into app.json; until then there are no push alerts, only local reminders.
+async function pushToken() {
+  const projectId = Constants.expoConfig?.extra?.eas?.projectId ?? Constants.easConfig?.projectId;
+  if (!projectId || !(await notificationsAllowed())) return null;
+  try { return (await Notifications.getExpoPushTokenAsync({ projectId })).data; } catch { return null; }
+}
+
 // Reminders for each upcoming flight: 24 h and 3 h before departure, and at boarding (departure − 40 min).
-// The web app sends {type: 'reminders', flights: [...]} whenever its flight list changes.
-function remindersFor(f) {
+// The web app sends {type: 'reminders', flights: [...], serverAlerts} whenever its flight list changes. With
+// serverAlerts the server already pushes boarding, gate and delay alerts, so the app leaves those out.
+function remindersFor(f, serverAlerts) {
   const name = `${f.number ? f.number + ' ' : ''}${f.from} → ${f.to}`;
   const where = [f.terminal && `Terminal ${f.terminal}`, f.gate && `Gate ${f.gate}`].filter(Boolean).join(' · ');
   return [
     { id: `${f.id}:24h`, at: f.dep - 24 * 3600e3, title: name, body: `Tomorrow at ${f.depLocal} from ${f.fromCity || f.from}.` },
     { id: `${f.id}:3h`, at: f.dep - 3 * 3600e3, title: name, body: `Departs in 3 hours, at ${f.depLocal}${where ? ` · ${where}` : ''}.` },
     { id: `${f.id}:board`, at: f.board, title: `Boarding · ${name}`, body: `Boarding starts around ${f.boardLocal}${where ? ` · ${where}` : ''}.` },
-  ];
+  ].filter(r => !(serverAlerts && r.id.endsWith(':board')));
 }
-async function scheduleFlights(flights) {
+async function scheduleFlights(flights, serverAlerts) {
   if (!(await notificationsAllowed())) return;
   // Gate changes and delays of 15 min or more since the last list: tell now.
   const seen = JSON.parse(await FS.readAsStringAsync(SEEN_FILE).catch(() => '{}') || '{}'), next = {};
   for (const f of flights) {
     const was = seen[f.id];
     next[f.id] = { gate: f.gate, dep: f.dep };
-    if (!was || f.dep < Date.now() - 3600e3) continue;
+    if (!was || serverAlerts || f.dep < Date.now() - 3600e3) continue;
     const name = `${f.number ? f.number + ' ' : ''}${f.from} → ${f.to}`;
     if (was.gate && f.gate && was.gate !== f.gate) await Notifications.scheduleNotificationAsync({ content: { title: `Gate change · ${name}`, body: `Now gate ${f.gate} (was ${was.gate}).` }, trigger: null });
     else if (f.dep - was.dep >= 15 * 60e3) await Notifications.scheduleNotificationAsync({ content: { title: `Delayed · ${name}`, body: `Now departs at ${f.depLocal}, ${Math.round((f.dep - (f.sched_dep || was.dep)) / 60e3)} min late.` }, trigger: null });
@@ -68,7 +78,7 @@ async function scheduleFlights(flights) {
   await FS.writeAsStringAsync(SEEN_FILE, JSON.stringify(next)).catch(() => {});
   await Notifications.cancelAllScheduledNotificationsAsync();
   // iOS keeps at most 64 pending notifications; schedule the soonest 60.
-  const items = flights.flatMap(remindersFor).filter(r => r.at > Date.now()).sort((a, b) => a.at - b.at).slice(0, 60);
+  const items = flights.flatMap(f => remindersFor(f, serverAlerts)).filter(r => r.at > Date.now()).sort((a, b) => a.at - b.at).slice(0, 60);
   for (const r of items) {
     await Notifications.scheduleNotificationAsync({
       identifier: r.id,
@@ -144,13 +154,18 @@ export default function App() {
     const onUrl = ({ url }) => { const m = /(?:share=|share\/)([\w-]{6,64})/.exec(url || ''); if (m) web.current?.injectJavaScript(`location.replace('/?share=' + ${JSON.stringify(m[1])}); true;`); };
     Linking.getInitialURL().then(u => u && setTimeout(() => onUrl({ url: u }), 1500));
     const linkSub = Linking.addEventListener('url', onUrl);
-    return () => { sub.remove(); linkSub.remove(); };
+    // Tapping a push alert opens its flight.
+    const openFlight = r => { const id = r?.notification?.request?.content?.data?.flightId; if (typeof id === 'string' && /^[a-f0-9]{8,32}$/.test(id)) web.current?.injectJavaScript(`window.fvOpenFlight && window.fvOpenFlight(${JSON.stringify(id)}); true;`); };
+    try { const r = Notifications.getLastNotificationResponse(); if (r) setTimeout(() => openFlight(r), 1500); } catch {}
+    const tapSub = Notifications.addNotificationResponseReceivedListener(openFlight);
+    return () => { sub.remove(); linkSub.remove(); tapSub.remove(); };
   }, [unlock]);
 
   const onMessage = useCallback(async e => {
     let m; try { m = JSON.parse(e.nativeEvent.data); } catch { return; }
     try {
-      if (m.type === 'reminders' && Array.isArray(m.flights)) await scheduleFlights(m.flights);
+      if (m.type === 'reminders' && Array.isArray(m.flights)) await scheduleFlights(m.flights, !!m.serverAlerts);
+      if (m.type === 'push') { const t = await pushToken(); if (t) send('fvPushToken', t); }
       if (m.type === 'signin') {
         try {
           const s = m.provider === 'apple' ? (Platform.OS === 'ios' ? await signInApple() : null) : await signInGoogle();
