@@ -1,8 +1,8 @@
 # FlightView
 
 A Flighty-Pro-style flight tracker for friends and family: every flight you've taken and every one coming up on one
-map, the next one as a boarding pass with a live countdown, live status and position, and a passport that adds up the
-flying (distance, time in the air, airports, airlines, countries, stamps and records). It is TripBook's sister app: the
+map, the next one as a boarding pass with a live countdown, live status and position, and an analytics dashboard that reveals
+your travel patterns, compares routes and airlines, and keeps your passport stamps. It is TripBook's sister app: the
 same TripBook account signs you in to both. It runs as an iPhone app and as a website.
 
 - Website and API: https://flightview.rohandighe1.workers.dev
@@ -49,6 +49,15 @@ planned now needs an API key, so it is not used.
 **Getting flights in.** Besides a number and date, the Add sheet takes a pasted confirmation (or a boarding-pass barcode's
 text), an Apple Wallet boarding pass (`.pkpass`, unzipped in the browser), a CSV, or TripBook trips; and confirmations
 forwarded to `flights@foodscape.blog` from your sign-in address are added on their own (setup in `server/README.md`).
+
+**Analytics.** The third tab opens a dashboard of completed personal flights, filterable by departure year. Switch
+charts between flights, distance and flight time; compare airlines, departure airports, destination countries,
+aircraft, cabins and reasons. Explore monthly activity, local departure weekdays, domestic/international mix,
+distance bands, repeat-route share and recorded arrival reliability. Search routes by airport or city, compare both
+directions (counts, actual durations and on-time samples), compare airlines on a route, and open individual flights
+from its log. Passport identity and country stamps remain in the expandable passport section; Share exports an
+analytics card. Unknown data stays visible, and punctuality uses actual arrivals only. The shared implementation
+is bundled into `app/web/bundle.js` for iOS by `npm run build`. Run `npm test` for analytics and server regressions.
 
 **Friends.** Share your upcoming flights by a friend's TripBook email or an invite link (`/?join=<code>`); people who
 accept see them in Upcoming and on the map (dashed, with your initials), read-only and without seat, confirmation or

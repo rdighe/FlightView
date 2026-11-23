@@ -2,7 +2,7 @@
    the passport, settings, live status and the shared-flight page. Shell helpers come from shell.js. */
 
 /* ================= geometry ================= */
-const RAD = Math.PI / 180, EARTH_KM = 6371, AROUND_KM = 40075, MOON_KM = 384400;
+const RAD = Math.PI / 180, EARTH_KM = 6371, AROUND_KM = 40075;
 const okPt = a => a && isFinite(a.lat) && isFinite(a.lon);
 function gcKm(a, b) {
   const x = Math.sin((b.lat - a.lat) * RAD / 2) ** 2 + Math.cos(a.lat * RAD) * Math.cos(b.lat * RAD) * Math.sin((b.lon - a.lon) * RAD / 2) ** 2;
@@ -1058,9 +1058,9 @@ async function importTripBook() {
 const regionName = (() => { let dn; try { dn = new Intl.DisplayNames(['en'], { type: 'region' }); } catch {} return c => { try { return (dn && c && dn.of(c.toUpperCase())) || c || ''; } catch { return c || ''; } }; })();
 const hash = s => [...String(s)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 2166136261);
 function stats(year) {
-  const fl = FLIGHTS.filter(f => flown(f) && okPt(f.from) && okPt(f.to) && (!year || localParts(depT(f), f.from?.tz).date.startsWith(year)));
+  const rows = analyticsRows().filter(r => !year || r.year === year), fl = rows.map(r => r.f);
   const count = (key, list = fl) => { const m = new Map(); for (const f of list) for (const k of [].concat(key(f))) if (k) m.set(k, (m.get(k) || 0) + 1); return [...m].sort((a, b) => b[1] - a[1]); };
-  const km = fl.reduce((s, f) => s + distOf(f), 0), mins = fl.reduce((s, f) => s + ((arrT(f) - depT(f)) / MIN || blockMin(f) || 0), 0);
+  const km = rows.reduce((s, r) => s + r.km, 0), mins = rows.reduce((s, r) => s + r.minutes, 0);
   const apInfo = new Map(); fl.forEach(f => [f.from, f.to].forEach(a => apInfo.set(codeOf(a), a)));
   const airports = count(f => [codeOf(f.from), codeOf(f.to)]), airlines = count(f => airlineName(f) || f.airline?.iata), aircraft = count(f => f.aircraft?.name || f.aircraft?.code);
   const routes = count(f => [codeOf(f.from), codeOf(f.to)].sort().join(' ⇄ ')), countries = count(f => [...new Set([f.from?.country, f.to?.country])]);
@@ -1078,7 +1078,6 @@ function stats(year) {
     longest: byDist[0], shortest: byDist[byDist.length - 1], first: [...fl].sort((a, b) => depT(a) - depT(b))[0], redEyes: fl.filter(isRedEye).length,
     delayMin: delays.length ? delays.reduce((s, d) => s + d, 0) : null };
 }
-const years = () => [...new Set(FLIGHTS.filter(flown).map(f => localParts(depT(f), f.from?.tz).date.slice(0, 4)))].sort().reverse();
 function mrz(name, s, since) {
   const clean = x => String(x).toUpperCase().normalize('NFD').replace(/[^A-Z0-9 ]/g, '').trim().replace(/\s+/g, '<');
   const pad = x => (x + '<'.repeat(44)).slice(0, 44);
@@ -1104,77 +1103,102 @@ function identityPage(s, yr) {
     <div class="mrz" aria-label="Machine-readable zone"><span>${esc(l1)}</span><span>${esc(l2)}</span></div>
   </section>`;
 }
+function analyticsRows() { return FlightAnalytics.records(FLIGHTS.map(f => ({ ...f, distance_km: distOf(f) })), now()); }
+const pct = n => n == null ? '—' : `${Math.round(n)}%`;
+const analyticsValue = (s, metric) => metric === 'km' ? fmtDist(s.km) || `0 ${unit()}` : metric === 'minutes' ? dur(s.minutes, true) || '0 min' : `${fmtNum(s.count)} ${s.count === 1 ? 'flight' : 'flights'}`;
+const analyticsMetric = metric => ({ count: 'Flights', km: 'Distance', minutes: 'Flight time' }[metric]);
+const analyticsStat = (value, label, note = '') => `<div class="an-stat"><small>${esc(label)}</small><b>${esc(value)}</b>${note ? `<span>${esc(note)}</span>` : ''}</div>`;
 function passportPreview() {
-  const s = stats(''), any = s.fl.length;
-  return `<div class="pp-preview">${identityPage(s, '')}
-    ${any ? `<div class="pp-nums"><div><b>${fmtNum(s.fl.length)}</b><small>${s.fl.length === 1 ? 'flight' : 'flights'}</small></div><div><b>${fmtNum(kmOrMi(s.km))}</b><small>${unit()}</small></div><div><b>${s.countries.length}</b><small>${s.countries.length === 1 ? 'country' : 'countries'}</small></div></div>`
-      : '<p class="sheet-text center">Your passport fills in as you fly. Add a flight you\'ve already taken to stamp your first country.</p>'}
-    <button class="btn black wide" data-act="passport">${ic('passport')}Open passport</button></div>`;
+  const rows = analyticsRows(), s = FlightAnalytics.summarize(rows);
+  return `<div class="pp-preview"><div class="an-preview"><span class="mono-cap">Your flight analytics</span><h2>A little perspective<br>on every departure.</h2><div class="an-preview-stats">${analyticsStat(fmtNum(s.count), 'Flights flown')}${analyticsStat(fmtDist(s.km) || '—', 'Distance')}${analyticsStat(String(s.routes), 'Routes')}${analyticsStat(pct(s.onTime), 'On-time arrivals', `${s.measured} recorded`)}</div></div>
+    <p class="sheet-text">Discover your travel rhythm, compare airlines, and get to know the routes you return to.</p><button class="btn black wide" data-act="passport">${ic('globe')}Explore analytics</button></div>`;
 }
-let PP_YEAR = '', ppMap = null;
+let PP_YEAR = '';
+const AN = { dimension: 'airline', metric: 'count', route: '', routeSort: 'count', search: '' };
+function analyticsActivity(rows, year) {
+  const months = FlightAnalytics.activity(rows, year), max = Math.max(1, ...months.map(m => m[AN.metric]));
+  return `<section class="an-card an-activity"><div class="an-section-head"><div><span class="mono-cap">Travel rhythm</span><h2>When you took to the sky</h2></div><span class="an-caption">${year || `${months[0].key} → ${months.at(-1).key}`}</span></div>
+    <div class="an-months" role="list" aria-label="Monthly ${analyticsMetric(AN.metric).toLowerCase()}">${months.map(m => `<div role="listitem" class="an-month" title="${m.key}: ${esc(analyticsValue(m, AN.metric))}" aria-label="${m.key}: ${esc(analyticsValue(m, AN.metric))}"><span class="an-month-value">${AN.metric === 'count' ? m.count || '' : ''}</span><div class="an-month-track"><i style="height:${m[AN.metric] / max * 100}%"></i></div><small>${fmtDate(Date.parse(m.key + '-15T12:00:00Z'), 'UTC', { month: 'narrow' })}</small></div>`).join('')}</div><p class="an-caption">${analyticsMetric(AN.metric)} by departure month · airport local dates</p></section>`;
+}
+function analyticsBreakdown(rows) {
+  const groups = FlightAnalytics.groups(rows, AN.dimension, AN.metric), total = FlightAnalytics.summarize(rows)[AN.metric];
+  const label = k => AN.dimension === 'country' ? regionName(k) : k;
+  return `<section class="an-card"><div class="an-section-head"><div><span class="mono-cap">A closer look</span><h2>Where the totals come from</h2></div></div>
+    <label class="an-control"><span>Break down by</span><select id="anDimension">${[['airline', 'Airline'], ['airport', 'Departure airport'], ['country', 'Destination country'], ['aircraft', 'Aircraft'], ['cabin', 'Cabin'], ['reason', 'Reason']].map(([v, l]) => `<option value="${v}" ${AN.dimension === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    <ol class="an-ranking">${groups.slice(0, 6).map(g => `<li><div><span>${esc(label(g.key))}</span><b>${esc(analyticsValue(g, AN.metric))}</b></div><div class="an-meter" aria-hidden="true"><i style="width:${total ? g[AN.metric] / total * 100 : 0}%"></i></div><small>${pct(total ? g[AN.metric] / total * 100 : 0)} of ${analyticsMetric(AN.metric).toLowerCase()}${AN.metric !== 'count' ? ` · ${g.count} flights` : ''}</small></li>`).join('')}</ol>
+    ${groups.length > 6 ? `<p class="an-caption">Top 6 of ${groups.length} groups · all groups included in totals</p>` : ''}</section>`;
+}
+function analyticsPatterns(rows, s) {
+  const max = Math.max(1, ...s.weekdays), domesticKnown = s.domestic + s.international;
+  const split = (label, a, b, left, right) => `<div class="an-split"><div><b>${label}</b><span>${a + b ? pct(a / (a + b) * 100) : '—'} ${left.toLowerCase()}</span></div><div class="an-meter dual" aria-hidden="true"><i style="width:${a + b ? a / (a + b) * 100 : 0}%"></i></div><small>${left} ${a} <span>${right} ${b}</span></small></div>`;
+  return `<section class="an-card"><span class="mono-cap">Your flying fingerprint</span><h2>Habits, revealed</h2><div class="an-week" aria-label="Flights by day of week">${s.weekdays.map((n, i) => `<div style="--level:${n / max}" aria-label="${['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'][i]}: ${n} flights"><small>${['M', 'T', 'W', 'T', 'F', 'S', 'S'][i]}</small><b>${n}</b></div>`).join('')}</div><p class="an-caption">Departures by local weekday</p>
+    ${split('Borders crossed', s.domestic, s.international, 'Domestic', 'International')}
+    ${domesticKnown < s.count ? `<p class="an-caption">${s.count - domesticKnown} flights without country data</p>` : ''}
+    <div class="an-range"><span>Short haul <b>${s.short}</b><small>&lt; 1,500 km</small></span><span>Medium <b>${s.medium}</b><small>1,500–3,999 km</small></span><span>Long haul <b>${s.long}</b><small>4,000+ km</small></span></div>
+    <p class="an-caption">Distance bands use great-circle kilometres${s.distanceKnown < s.count ? ` · ${s.count - s.distanceKnown} distances unknown` : ''}</p></section>`;
+}
+function analyticsReliability(rows, s) {
+  const measured = rows.filter(r => r.delay !== null), early = measured.filter(r => r.delay < 0).length, late = measured.filter(r => r.delay >= 15).length;
+  return `<section class="an-card an-reliability"><span class="mono-cap">Beyond the schedule</span><h2>How your arrivals stack up</h2><div class="an-reliability-main"><strong>${pct(s.onTime)}</strong><div><b>arrived within 15 min</b><span>${s.measured} of ${s.count} flights have actual arrival data</span></div></div>
+    <div class="an-arrival-dots" aria-label="Arrival record, oldest to newest">${rows.slice(-60).map(r => `<span class="${r.delay === null ? 'unknown' : r.delay >= 15 ? 'late' : 'ontime'}" role="img" aria-label="${esc(r.date + ' ' + prettyNo(r.f.number) + ': ' + (r.delay === null ? 'actual arrival unknown' : r.delay >= 15 ? Math.round(r.delay) + ' minutes late' : 'within 15 minutes'))}" title="${esc(r.date + ': ' + (r.delay === null ? 'No actual arrival' : Math.round(r.delay) + ' min versus schedule'))}"></span>`).join('')}</div>
+    <p class="an-caption"><i class="an-dot ontime"></i> Within 15 min <i class="an-dot late"></i> 15+ min late <i class="an-dot unknown"></i> Unknown · latest ${Math.min(60, rows.length)} flights</p>
+    <div class="an-mini-grid">${analyticsStat(s.medianDelay == null ? '—' : `${s.medianDelay > 0 ? '+' : ''}${Math.round(s.medianDelay)} min`, 'Median arrival', 'Signed vs schedule')}${analyticsStat(s.measured ? dur(s.delayMinutes, true) : '—', 'Total arrival delay', `${early} early · ${late} late 15+ min`)}</div></section>`;
+}
+function routeDetail(route) {
+  if (!route) return '<p class="an-caption">Select a route to see its story.</p>';
+  const codes = route.key.split('~'), rows = route.rows, first = rows[0], last = rows.at(-1);
+  const directional = codes.map(from => { const r = rows.filter(r => codeOf(r.f.from) === from); return { from, to: codes.find(c => c !== from) || from, rows: r, ...FlightAnalytics.summarize(r) }; });
+  const carriers = FlightAnalytics.groups(rows, 'airline'), lead = carriers[0];
+  return `<div class="an-route-heading"><span class="mono-cap">Route dossier · both directions</span><h3>${esc(codes.join(' ⇄ '))}</h3><p>${esc(codes.map(c => { const f = rows.find(r => codeOf(r.f.from) === c || codeOf(r.f.to) === c)?.f; return cityOf(codeOf(f?.from) === c ? f.from : f?.to); }).join(' / '))}</p></div>
+    <div class="an-mini-grid route-totals">${analyticsStat(String(route.count), 'Flights')}${analyticsStat(fmtDist(route.km) || '—', 'Total distance')}${analyticsStat(route.timed ? dur(route.minutes, true) : '—', 'Flight time')}${analyticsStat(pct(route.onTime), 'On-time arrivals', `${route.measured} recorded`)}</div>
+    <div class="an-route-note">${route.count > 1 ? `<b>${pct(route.count / AN_TOTAL * 100)}</b> of flights in this period` : 'The start of a new connection'}${lead ? ` · ${esc(lead.key)} flown ${lead.count}×` : ''}</div>
+    <h4>Same route. Different directions.</h4><p class="an-caption">Duration comparisons use flights with both actual times.</p>
+    ${directional.map(d => { const times = d.rows.map(r => r.actualDuration).filter(v => v !== null), avg = FlightAnalytics.mean(times); return `<div class="an-direction"><div><b class="mono">${esc(d.from)} → ${esc(d.to)}</b><span>${d.count} flights</span></div><div class="an-meter" aria-hidden="true"><i style="width:${d.count / route.count * 100}%"></i></div><div><span>${avg === null ? 'No actual duration yet' : `${dur(avg, true)} average`}</span><span>${pct(d.onTime)} on time · ${d.measured} recorded</span></div>${times.length ? `<small>Fastest ${dur(Math.min(...times), true)} · slowest ${dur(Math.max(...times), true)} · ${times.length} recorded</small>` : ''}</div>`; }).join('')}
+    ${carriers.length > 1 ? `<h4>Who you fly here</h4><div class="an-carriers"><div><span>Airline</span><span>Flights</span><span>On time</span></div>${carriers.slice(0, 5).map(c => `<div><b>${esc(c.key)}</b><span>${c.count}</span><span>${pct(c.onTime)}<small>${c.measured} recorded</small></span></div>`).join('')}</div>` : ''}
+    <div class="an-route-dates"><span>First in period<b>${esc(first.date)}</b></span><span>Latest<b>${esc(last.date)}</b></span></div>
+    <details class="an-log"><summary>Flight log <span>${route.count} flights</span></summary><div class="an-flight-log">${[...rows].reverse().map(r => `<button data-an-flight="${esc(r.f.id)}"><span><b>${esc(prettyNo(r.f.number) || 'Flight')}</b><small>${esc(codeOf(r.f.from))} → ${esc(codeOf(r.f.to))} · ${esc(r.date)}</small></span><span>${r.minutes ? dur(r.minutes, true) : '—'}${ic('chev-r', 'sm')}</span></button>`).join('')}</div></details>`;
+}
+let AN_TOTAL = 0;
+function drawAnalyticsRoutes(rows) {
+  const root = $('#anRouteList'), detail = $('#anRouteDetail'); if (!root || !detail) return;
+  const all = FlightAnalytics.routes(rows, AN.routeSort), q = AN.search.trim().toLowerCase();
+  const list = all.filter(r => !q || r.rows.some(x => [codeOf(x.f.from), codeOf(x.f.to), cityOf(x.f.from), cityOf(x.f.to)].some(v => v.toLowerCase().includes(q))));
+  if (!list.some(r => r.key === AN.route)) AN.route = list[0]?.key || '';
+  root.innerHTML = list.length ? list.map(r => `<button class="an-route-row" data-an-route="${esc(r.key)}" aria-pressed="${r.key === AN.route}"><span><b>${esc(r.key.split('~').join(' ⇄ '))}</b><small>${r.count} flights · ${esc(fmtDist(r.km) || 'Distance unknown')}</small></span><span>${esc(analyticsValue(r, AN.routeSort))}${ic('chev-r', 'sm')}</span></button>`).join('') : '<p class="an-caption an-no-route">No matching routes. Try an airport code or city.</p>';
+  detail.innerHTML = routeDetail(list.find(r => r.key === AN.route));
+}
 function openPassport(year = PP_YEAR) {
-  PP_YEAR = year; const el = $('#passport'); el.hidden = false; document.body.classList.add('pp-open');
-  const s = stats(year), ys = years(), any = s.fl.length;
-  const big = (n, label, sub) => `<div class="big"><b>${n}</b><small>${label}</small>${sub ? `<span>${sub}</span>` : ''}</div>`;
-  const days = s.mins / 1440, around = s.km / AROUND_KM, moon = s.km / MOON_KM * 100;
-  const rec = (k, v, sub) => (v ? `<div class="rec"><small>${k}</small><b>${esc(v)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</div>` : '');
-  const fl1 = f => (f ? `${codeOf(f.from)} → ${codeOf(f.to)}` : ''), flSub = f => (f ? `${fmtDist(distOf(f))} · ${prettyNo(f.number) || ''} ${fmtDate(depT(f), f.from?.tz, { month: 'short', year: 'numeric' })}`.trim() : '');
-  const top = (title, list, fmt = x => x) => { if (!list.length) return ''; const max = list[0][1]; return `<section class="top"><h3>${title}</h3><ol>${list.slice(0, 5).map(([k, n]) => `<li><span class="tk">${esc(fmt(k))}</span><span class="bar" aria-hidden="true"><i style="width:${Math.max(4, n / max * 100).toFixed(1)}%"></i></span><b class="mono">${n}</b></li>`).join('')}</ol></section>`; };
-  const bm = s.months[0];
-  el.innerHTML = `<div class="pp-wrap">
-    <header class="pp-bar"><button class="round" data-pp="close" aria-label="Close passport">${ic('x')}</button><h1>Passport</h1><span class="grow"></span>${any ? `<button class="btn sm" data-pp="share">${ic('share', 'sm')}Share</button>` : ''}</header>
-    <nav class="years" aria-label="Year">${['', ...ys].map(y => `<button class="year-chip" data-year="${y}" aria-pressed="${y === year}">${y || 'All time'}</button>`).join('')}</nav>
-    <div class="pp-grid">
-      <div class="pp-col">${identityPage(s, year)}
-        ${any ? `<section class="ledger" aria-label="Totals">
-          <div class="lg-row">${big(fmtNum(s.fl.length), s.fl.length === 1 ? 'flight' : 'flights')}${big(`${fmtNum(kmOrMi(s.km))}`, PREF.units === 'mi' ? 'miles' : 'kilometres', `${fmtNum(PREF.units === 'mi' ? s.km : s.km * 0.621371)} ${PREF.units === 'mi' ? 'km' : 'mi'}`)}</div>
-          <div class="lg-perf" aria-hidden="true"></div>
-          <p class="lg-compare"><span><b class="mono">${around >= 10 ? Math.round(around) : around.toFixed(1)}×</b> around the Earth</span><span><b class="mono">${moon >= 100 ? (moon / 100).toFixed(1) + '×' : moon < 1 ? moon.toFixed(1) + '%' : Math.round(moon) + '%'}</b> ${moon >= 100 ? 'the way to the Moon' : 'of the way to the Moon'}</span></p>
-          <div class="lg-perf" aria-hidden="true"></div>
-          <div class="lg-air"><small>Time in the air</small><b class="mono">${days >= 1 ? `${Math.floor(days)}<i>d</i> ${Math.round((days % 1) * 24)}<i>h</i>` : `${Math.floor(s.mins / 60)}<i>h</i> ${Math.round(s.mins % 60)}<i>m</i>`}</b><span>${fmtNum(s.mins / 60)} hours</span></div>
-          <div class="lg-perf" aria-hidden="true"></div>
-          <div class="lg-four">${big(s.airports.length, 'airports')}${big(s.airlines.length, 'airlines')}${big(s.countries.length, 'countries')}${big(s.aircraft.length, 'aircraft types')}</div>
-        </section>` : `<div class="empty pp-empty"><h3>${year ? `No flights in ${year}` : 'Your passport is empty'}</h3><p>Stamps, totals and records fill in from the flights you've taken. Add a past flight, or import your history from a Flighty CSV.</p><button class="btn black" data-pp="add">${ic('plus')}Add a past flight</button></div>`}
-      </div>
-      ${any ? `<div class="pp-col">
-        <section class="pp-map-card"><div class="pp-map" id="ppMap" role="img" aria-label="Map of ${s.fl.length} flights"></div></section>
-        <section class="stamps-page" aria-label="Stamps"><h2>Stamps <small>${s.countries.length}</small></h2><div class="stamps">${[...s.firsts].map(([c, v]) => stamp(c, v)).join('')}</div></section>
-      </div>
-      <section class="records" aria-label="Records"><h2>Records</h2><div class="rec-grid">
-        ${rec('Longest flight', fl1(s.longest), flSub(s.longest))}${s.fl.length > 1 ? rec('Shortest flight', fl1(s.shortest), flSub(s.shortest)) : ''}
-        ${rec('Most-flown route', s.routes[0]?.[1] > 1 ? s.routes[0][0] : '', s.routes[0]?.[1] > 1 ? `${s.routes[0][1]} times` : '')}
-        ${rec('Most-flown airline', s.airlines[0]?.[0], s.airlines[0] ? `${s.airlines[0][1]} ${s.airlines[0][1] === 1 ? 'flight' : 'flights'}` : '')}
-        ${rec('Most-flown aircraft', s.aircraft[0]?.[0], s.aircraft[0] ? `${s.aircraft[0][1]} ${s.aircraft[0][1] === 1 ? 'flight' : 'flights'}` : '')}
-        ${rec('Busiest month', bm ? fmtDate(Date.parse(bm[0] + '-15T12:00:00Z'), 'UTC', { month: 'long', year: 'numeric' }) : '', bm ? `${bm[1]} ${bm[1] === 1 ? 'flight' : 'flights'}` : '')}
-        ${rec('First flight', s.first ? fmtDate(depT(s.first), s.first.from?.tz, { day: 'numeric', month: 'long', year: 'numeric' }) : '', s.first ? `${codeOf(s.first.from)} → ${codeOf(s.first.to)} ${prettyNo(s.first.number)}` : '')}
-        ${rec('Red-eyes', String(s.redEyes), s.redEyes ? 'overnight into the morning' : 'none so far')}
-        ${s.delayMin != null ? rec('Time lost to delays', dur(s.delayMin, true), 'arrival delays, where known') : ''}
-      </div></section>
-      <section class="tops" aria-label="Top lists">
-        ${top('Airports', s.airports, k => `${k}${s.apInfo.get(k)?.city ? ' · ' + s.apInfo.get(k).city : ''}`)}${top('Airlines', s.airlines)}${top('Aircraft', s.aircraft)}${top('Routes', s.routes)}${top('Countries', s.countries, regionName)}
-      </section>` : ''}
-    </div></div>`;
+  PP_YEAR = year; const el = $('#passport'); el.hidden = false; document.body.classList.add('pp-open'); $('#app').inert = true;
+  const all = analyticsRows(), rows = all.filter(r => !year || r.year === year), s = FlightAnalytics.summarize(rows), ys = [...new Set(all.map(r => r.year))].sort().reverse();
+  AN_TOTAL = s.count;
+  const returning = s.count - s.routes, topRoute = FlightAnalytics.routes(rows)[0];
+  el.innerHTML = `<div class="pp-wrap an-wrap"><header class="pp-bar"><button class="round" data-pp="close" aria-label="Close analytics">${ic('x')}</button><h1>Analytics</h1><span class="grow"></span>${s.count ? `<button class="btn sm" data-pp="share">${ic('share', 'sm')}Share</button>` : ''}</header>
+    <div class="an-toolbar"><nav class="years" aria-label="Analytics year">${['', ...ys].map(y => `<button class="year-chip" data-year="${y}" aria-pressed="${y === year}">${y || 'All time'}</button>`).join('')}</nav><div class="an-metrics" role="group" aria-label="Chart measure">${['count', 'km', 'minutes'].map(m => `<button data-an-metric="${m}" aria-pressed="${AN.metric === m}">${analyticsMetric(m)}</button>`).join('')}</div></div>
+    ${s.count ? `<section class="an-hero"><div><span class="mono-cap">FlightView / ${esc(year || 'Your flying history')}</span><h2>Your life,<br>in flight.</h2><p>${fmtNum(s.routes)} routes. ${s.countries} countries. A world of patterns.</p></div><div class="an-hero-orbit" aria-hidden="true"><span>↗</span><small>${(s.km / AROUND_KM).toFixed(1)}× AROUND EARTH</small></div><div class="an-hero-stats">${analyticsStat(fmtNum(s.count), 'Flights flown')}${analyticsStat(fmtDist(s.km) || '—', 'Distance')}${analyticsStat(s.timed ? dur(s.minutes, true) : '—', 'Flight time', `${s.actualTimed} actual · ${s.timed - s.actualTimed} scheduled / logged`)}${analyticsStat(String(s.airports), 'Airports', `${s.countries} countries · ${s.routes} routes`)}</div></section>
+    <div class="an-insights"><div><small>Your familiar skies</small><b>${pct(s.repeatShare)}</b><span>${returning} repeat journeys beyond the first on each route</span></div><div><small>Your typical flight</small><b>${s.avgMinutes == null ? '—' : dur(s.avgMinutes, true)}</b><span>${s.avgKm == null ? 'Distance not recorded' : fmtDist(s.avgKm) + ' average distance'}</span></div><div><small>Your most-flown connection</small><b>${esc(topRoute.key.split('~').join(' ⇄ '))}</b><span>${topRoute.count} flights · ${pct(topRoute.count / s.count * 100)} of this period</span></div></div>
+    <div class="an-grid">${analyticsActivity(rows, year)}${analyticsBreakdown(rows)}${analyticsPatterns(rows, s)}${analyticsReliability(rows, s)}</div>
+    <section class="an-card an-explorer"><div class="an-section-head"><div><span class="mono-cap">The connections you keep</span><h2>Every route has a story</h2><p class="an-caption">Choose a route to compare directions and revisit each flight.</p></div><label class="an-control"><span>Sort routes</span><select id="anRouteSort">${['count', 'km', 'minutes'].map(m => `<option value="${m}" ${AN.routeSort === m ? 'selected' : ''}>${analyticsMetric(m)}</option>`).join('')}</select></label></div><div class="an-route-layout"><div class="an-route-browser"><label class="an-control"><span>Find a route</span><input id="anRouteSearch" type="search" placeholder="Airport code or city" value="${esc(AN.search)}"></label><div id="anRouteList" class="an-route-list" aria-label="Routes"></div></div><div id="anRouteDetail" class="an-route-detail" aria-live="polite"></div></div></section>
+    <details class="an-passport"><summary>${ic('passport')}Your passport <span>${s.countries} country stamps</span>${ic('chev-r', 'sm')}</summary><div class="an-passport-content">${identityPage(stats(year), year)}<div class="stamps-page"><div class="stamps">${[...stats(year).firsts].map(([c, v]) => stamp(c, v)).join('')}</div></div></div></details>
+    <p class="an-method">About these numbers: completed personal flights only; cancelled, upcoming and friends’ flights are excluded. Routes combine both directions. Distance is great-circle distance. Flight time uses actual departure-to-arrival times, then scheduled or logged duration; it includes ground time. On-time means arrival less than 15 minutes late, using actual arrivals only. Missing data is excluded from averages and shown as unknown in breakdowns.</p>`
+    : `<div class="empty an-empty"><span class="mono-cap">Your flying history</span><h2>Every flight adds perspective.</h2><p>${year ? `No completed flights in ${esc(year)}.` : 'Add a past flight or import your history to discover your travel patterns, favourite routes and arrival reliability.'}</p><button class="btn black" data-pp="add">${ic('plus')}Add a past flight</button></div>`}</div>`;
+  if (s.count) drawAnalyticsRoutes(rows);
   el.onclick = e => {
-    const y = e.target.closest('[data-year]'); if (y) return openPassport(y.dataset.year);
+    const y = e.target.closest('[data-year]'); if (y) { openPassport(y.dataset.year); el.querySelector(`[data-year="${y.dataset.year}"]`)?.focus(); return; }
+    const metric = e.target.closest('[data-an-metric]'); if (metric) { AN.metric = metric.dataset.anMetric; openPassport(year); el.querySelector(`[data-an-metric="${AN.metric}"]`)?.focus(); return; }
+    const route = e.target.closest('[data-an-route]'); if (route) { AN.route = route.dataset.anRoute; drawAnalyticsRoutes(rows); el.querySelector(`[data-an-route="${CSS.escape(AN.route)}"]`)?.focus(); if (innerWidth <= 760) $('#anRouteDetail').scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+    const flight = e.target.closest('[data-an-flight]'); if (flight) { closePassport(); openDetail(flight.dataset.anFlight); return; }
     const a = e.target.closest('[data-pp]')?.dataset.pp;
     if (a === 'close') closePassport(); if (a === 'share') sharePassport(year); if (a === 'add') { closePassport(); addFlightSheet(); }
   };
-  el.onkeydown = e => { if (e.key === 'Escape' && !$('.sheet-bg')) closePassport(); };
-  el.querySelector('[data-year][aria-pressed="true"]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
-  if (!openPassport.focused) { el.querySelector('[data-pp="close"]').focus(); openPassport.focused = true; }
-  if (any) setTimeout(() => passportMap(s), 30);
+  el.onchange = e => { if (e.target.id === 'anDimension') { AN.dimension = e.target.value; openPassport(year); $('#anDimension')?.focus(); } if (e.target.id === 'anRouteSort') { AN.routeSort = e.target.value; drawAnalyticsRoutes(rows); } };
+  el.oninput = e => { if (e.target.id === 'anRouteSearch') { AN.search = e.target.value; drawAnalyticsRoutes(rows); } };
+  el.onkeydown = e => {
+    if (e.key === 'Escape' && !$('.sheet-bg')) closePassport();
+    if (e.key === 'Tab') { const buttons = [...el.querySelectorAll('button, select, input, summary')].filter(x => x.getClientRects().length); const first = buttons[0], last = buttons.at(-1); if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); } }
+  };
+  if (!openPassport.focused) { el.scrollTop = 0; el.querySelector('[data-pp="close"]').focus(); openPassport.focused = true; }
 }
-function closePassport() { $('#passport').hidden = true; document.body.classList.remove('pp-open'); openPassport.focused = false; if (ppMap) { ppMap.remove(); ppMap = null; } $('#seg [data-tab="passport"]')?.focus(); }
-function passportMap(s) {
-  if (typeof L === 'undefined') return; if (ppMap) { ppMap.remove(); ppMap = null; }
-  ppMap = L.map('ppMap', { zoomControl: false, attributionControl: true, dragging: false, scrollWheelZoom: false, doubleClickZoom: false, boxZoom: false, keyboard: false, touchZoom: false, zoomSnap: 0.1 });
-  ppMap.attributionControl.setPrefix(false);
-  L.tileLayer(tileUrl(), { referrerPolicy: 'strict-origin-when-cross-origin', attribution: TILE_CREDIT }).addTo(ppMap);
-  const accent = cssVar('--accent'), ground = cssVar('--ground'), pts = [];
-  for (const f of s.fl) { const p = arc(f.from, f.to); pts.push(...p); L.polyline(p, { color: accent, weight: 1.6, opacity: .75, interactive: false }).addTo(ppMap); }
-  for (const [k, a] of s.apInfo) L.circleMarker([a.lat, a.lon], { radius: 2.6, color: accent, weight: 1.4, fillColor: ground, fillOpacity: 1, interactive: false }).addTo(ppMap);
-  ppMap.fitBounds(L.latLngBounds(pts), { padding: [18, 18], maxZoom: 5 });
-}
+function closePassport() { $('#passport').hidden = true; $('#app').inert = false; document.body.classList.remove('pp-open'); openPassport.focused = false; $('#seg [data-tab="passport"]')?.focus(); }
 /* A passport stamp per country: shape, rotation and ink vary by country code, the same way every time. */
 function stamp(cc, v) {
   const h = hash(cc), shape = h % 4, rot = ((h >>> 3) % 23) - 11, inks = ['var(--accent)', 'var(--accent-deep)', 'var(--stamp-ink)'], ink = inks[(h >>> 5) % 3];
@@ -1211,7 +1235,7 @@ async function sharePassport(year) {
   g.strokeStyle = 'rgba(246,241,231,.45)'; g.lineWidth = 3; g.setLineDash([12, 18]); g.beginPath(); g.moveTo(100, notchY); g.lineTo(W - 100, notchY); g.stroke(); g.setLineDash([]);
   const me = session() || {}, name = me.name || 'Traveller';
   g.fillStyle = CORAL; g.font = '700 30px "Space Mono", monospace'; g.textBaseline = 'alphabetic';
-  g.fillText(`FLIGHTVIEW PASSPORT · ${year || 'ALL TIME'}`.split('').join(String.fromCharCode(8202)), 112, 140);
+  g.fillText(`FLIGHTVIEW ANALYTICS · ${year || 'ALL TIME'}`.split('').join(String.fromCharCode(8202)), 112, 140);
   g.fillStyle = CREAM; g.font = '700 84px "Bricolage Grotesque", sans-serif'; g.fillText(name.length > 18 ? name.split(' ')[0] : name, 108, 236);
   // Routes, equirectangular, fitted to the flights.
   const box = { x: 112, y: 290, w: W - 224, h: 420 }, all = s.fl.flatMap(f => arc(f.from, f.to));
@@ -1228,15 +1252,15 @@ async function sharePassport(year) {
   // Numbers.
   const num = (v, label, x, y, size = 92) => { g.fillStyle = CREAM; g.font = `700 ${size}px "Space Mono", monospace`; g.fillText(v, x, y); g.fillStyle = DIM; g.font = '600 28px "Figtree", sans-serif'; g.fillText(label, x, y + 44); };
   num(fmtNum(s.fl.length), s.fl.length === 1 ? 'flight' : 'flights', 112, 830); num(fmtNum(kmOrMi(s.km)), PREF.units === 'mi' ? 'miles' : 'kilometres', 470, 830);
-  num(String(s.countries.length), 'countries', 112, 940, 56); num(String(s.airports.length), 'airports', 360, 940, 56); num(`${Math.round(s.mins / 60)}h`, 'in the air', 610, 940, 56);
+  num(String(s.countries.length), 'countries', 112, 940, 56); num(String(s.airports.length), 'airports', 360, 940, 56); num(`${Math.round(s.mins / 60)}h`, 'flight hours', 610, 940, 56);
   g.fillStyle = DIM; g.font = '400 25px "Space Mono", monospace';
   const [l1, l2] = mrz(name, s, ''); g.fillText(l1.slice(0, 40), 112, 1110); g.fillText(l2.slice(0, 40), 112, 1150);
   g.strokeStyle = CORAL; g.lineWidth = 9; g.lineJoin = g.lineCap = 'round'; g.save(); g.translate(W - 250, 1210); g.scale(2.2, 2.2); g.beginPath();
   g.moveTo(0, 12); g.lineTo(44, 12); g.moveTo(36, 2); g.lineTo(46, 12); g.lineTo(36, 22); g.moveTo(10, 0); g.lineTo(24, 12); g.lineTo(10, 24); g.lineWidth = 4; g.stroke(); g.restore();
   g.fillStyle = CREAM; g.font = '700 26px "Space Mono", monospace'; g.fillText('FLIGHTVIEW', 112, 1222);
-  const blob = await new Promise(r => c.toBlob(r, 'image/png')), fname = `flightview-passport-${year || 'all-time'}.png`;
-  if (!NATIVE && navigator.canShare?.({ files: [new File([blob], fname, { type: 'image/png' })] })) { try { await navigator.share({ files: [new File([blob], fname, { type: 'image/png' })], title: 'My FlightView passport' }); return; } catch (e) { if (e?.name === 'AbortError') return; } }
-  saveFile(fname, 'image/png', blob); if (!NATIVE) toast('Passport card downloaded');
+  const blob = await new Promise(r => c.toBlob(r, 'image/png')), fname = `flightview-analytics-${year || 'all-time'}.png`;
+  if (!NATIVE && navigator.canShare?.({ files: [new File([blob], fname, { type: 'image/png' })] })) { try { await navigator.share({ files: [new File([blob], fname, { type: 'image/png' })], title: 'My FlightView analytics' }); return; } catch (e) { if (e?.name === 'AbortError') return; } }
+  saveFile(fname, 'image/png', blob); if (!NATIVE) toast('Analytics card downloaded');
 }
 
 /* ================= bookings: pasted confirmations, Wallet boarding passes, the email inbox ================= */
