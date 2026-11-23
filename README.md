@@ -46,6 +46,14 @@ last tab, and the flight list cache `fv:c:flights` (the app shows it first and r
 the device as you look at them, never bulk-downloaded), quietened with a CSS filter. The no-label CARTO basemap first
 planned now needs an API key, so it is not used.
 
+**Getting flights in.** Besides a number and date, the Add sheet takes a pasted confirmation (or a boarding-pass barcode's
+text), an Apple Wallet boarding pass (`.pkpass`, unzipped in the browser), a CSV, or TripBook trips; and confirmations
+forwarded to `flights@foodscape.blog` from your sign-in address are added on their own (setup in `server/README.md`).
+
+**Friends.** Share your upcoming flights by a friend's TripBook email or an invite link (`/?join=<code>`); people who
+accept see them in Upcoming and on the map (dashed, with your initials), read-only and without seat, confirmation or
+notes, and can turn on alerts per friend. TripBook tripmates are suggested. Either side can stop at any time.
+
 ## Common tasks
 
 **Publish website changes** (needs `wrangler` and a Cloudflare API token)

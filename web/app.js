@@ -147,6 +147,7 @@ async function startApp() {
   apiFetch('/api/config').then(c => { CONFIG = c; LSJ.set('fv:c:config', c); }).catch(() => {});
   await loadFlights(true);
   const id = new URLSearchParams(location.search).get('flight'); if (id && FLIGHTS.some(f => f.id === id)) openDetail(id, { replace: true });
+  startSocial();
   setInterval(tick, 30000); document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && tick(true));
   tick(true);
 }
@@ -205,7 +206,7 @@ function drawMap() {
   arcLayer.clearLayers(); apLayer.clearLayers(); liveLayer.clearLayers();
   const accent = cssVar('--accent'), ink = cssVar('--ink'), ground = cssVar('--ground');
   const list = SHARED ? FLIGHTS : FLIGHTS.filter(f => okPt(f.from) && okPt(f.to));
-  const sel = DETAIL && list.find(f => f.id === DETAIL);
+  const sel = DETAIL && (list.find(f => f.id === DETAIL) || friendFlight(DETAIL));
   const focusUp = !sel && TAB === 'up', focusPast = !sel && TAB === 'past';
   const visits = new Map(), upAp = new Set(), nextUp = list.find(f => isUpcoming(f) && !cancelled(f));
   // Past first, so upcoming arcs sit on top.
@@ -236,12 +237,13 @@ function drawMap() {
     SHIFTS.forEach(s => L.circleMarker([v.a.lat, v.a.lon + s], { radius: r, color: hot ? accent : ink, weight: hot ? 2 : 1.4, fillColor: ground, fillOpacity: 1, opacity: hot ? 1 : .6, interactive: false }).addTo(apLayer));
     if (hot) L.marker([v.a.lat, v.a.lon], { icon: L.divIcon({ className: '', html: `<span class="ap-label">${esc(k)}</span>`, iconSize: [0, 0], iconAnchor: [0, 0] }), interactive: false, keyboard: false }).addTo(apLayer);
   }
+  if (!SHARED) drawFriends(sel);
 }
 /* Fit the map to what the panel is about, leaving room for the panel. */
 function fitView(animate = true) {
   if (!map) return;
-  const sel = DETAIL && FLIGHTS.find(f => f.id === DETAIL);
-  let fl = sel ? [sel] : TAB === 'up' ? FLIGHTS.filter(f => isUpcoming(f) && !cancelled(f)) : TAB === 'past' ? FLIGHTS.filter(f => !isUpcoming(f)) : FLIGHTS;
+  const sel = DETAIL && flightById(DETAIL);
+  let fl = sel ? [sel] : TAB === 'up' ? [...FLIGHTS, ...FFLIGHTS].filter(f => isUpcoming(f) && !cancelled(f)) : TAB === 'past' ? FLIGHTS.filter(f => !isUpcoming(f)) : FLIGHTS;
   if (!fl.length) fl = FLIGHTS;
   const pts = fl.filter(f => okPt(f.from) && okPt(f.to)).flatMap(f => arc(f.from, f.to));
   map.invalidateSize();
@@ -311,6 +313,7 @@ function onPanelClick(e) {
   const o = e.target.closest('[data-open]'); if (o) return openDetail(o.dataset.open);
   const a = e.target.closest('[data-act]'); if (!a) return;
   const act = a.dataset.act, f = FLIGHTS.find(x => x.id === DETAIL);
+  if (SOCIAL_ACTS[act]) return SOCIAL_ACTS[act](a);
   ({ add: () => addFlightSheet(), csv: () => importCSV(), tripbook: () => importTripBook(), passport: () => openPassport(),
     back: () => closeDetail(), refresh: () => refreshFlight(f, true), share: () => shareFlight(f), ics: () => exportICS(f),
     edit: () => flightForm(f), del: () => deleteFlight(f), unshare: () => unshareFlight(f) })[act]?.();
@@ -372,8 +375,8 @@ function renderTab() {
   const body = $('#panelBody'); $('#panel').classList.remove('detail');
   const t = now();
   if (TAB === 'up') {
-    const up = FLIGHTS.filter(f => isUpcoming(f, t));
-    if (!up.length) { body.innerHTML = emptyState('up'); return; }
+    const up = FLIGHTS.filter(f => isUpcoming(f, t)), top = requestsHTML(), friends = friendsSection(t);
+    if (!up.length) { body.innerHTML = top + emptyState('up') + friends; return; }
     const [next, ...rest] = up; let html = heroPass(next), month = '';
     for (const f of rest) {
       const m = fmtDate(depT(f), f.from?.tz, { month: 'long', year: 'numeric' });
@@ -381,7 +384,7 @@ function renderTab() {
       html += stub(f);
     }
     if (month) html += '</div>';
-    body.innerHTML = html + `<p class="panel-foot">${up.length} upcoming ${up.length === 1 ? 'flight' : 'flights'}</p>`;
+    body.innerHTML = top + html + `<p class="panel-foot">${up.length} upcoming ${up.length === 1 ? 'flight' : 'flights'}</p>` + friends;
   } else if (TAB === 'past') {
     const past = FLIGHTS.filter(f => !isUpcoming(f, t)).reverse();
     if (!past.length) { body.innerHTML = emptyState('past'); return; }
@@ -435,7 +438,7 @@ function tzNote(f) {
   const diff = (tzOffset(a, f.to.tz) - tzOffset(d, f.from.tz)) / HOUR, out = [];
   if (Math.abs(diff) >= 0.5) out.push(`Time zone change ${diff > 0 ? '+' : '−'}${Math.abs(diff) % 1 ? Math.abs(diff).toFixed(1) : Math.abs(diff)} h`);
   const home = SHARED ? '' : (otherTz(a, f.to.tz) ? `, ${fmtTime(a, DEVICE_TZ)} at home` : '');
-  out.push(`${phase(f) === 'landed' ? 'Arrived' : "You'll arrive"} at ${fmtTime(a, f.to.tz)} local${home}`);
+  out.push(`${phase(f) === 'landed' ? 'Arrived' : f._friend ? 'Lands' : "You'll arrive"} at ${fmtTime(a, f.to.tz)} local${home}`);
   return out.join(' · ');
 }
 function redEye(f) {
@@ -453,7 +456,7 @@ function detailHTML(f, ro) {
   const re = redEye(f), tzn = tzNote(f), cd = countdown(f);
   const act = (a, i, l) => `<button class="act" data-act="${a}">${ic(i)}<span>${l}</span></button>`;
   return `<div class="detail-head">
-      ${ro ? `<span class="shared-by">${SHARED?.by ? `Shared by ${esc(SHARED.by)}` : 'Shared flight'}</span>` : `<button class="round sm detail-back" data-act="back" aria-label="Back to flights">${ic('chev-l')}</button>`}
+      ${ro && SHARED ? `<span class="shared-by">${SHARED?.by ? `Shared by ${esc(SHARED.by)}` : 'Shared flight'}</span>` : `<button class="round sm detail-back" data-act="back" aria-label="Back to flights">${ic('chev-l')}</button>`}${f._friend ? `<span class="shared-by friend-by"><span class="fav">${esc(initials(f._friend.name || f._friend.email))}</span>${esc(fname(f._friend))}'s flight</span>` : ''}
       <span class="grow"></span>${pill(f)}
     </div>
     <h2 class="route-big"><span>${esc(codeOf(f.from))}</span><svg class="ic arrow" aria-hidden="true"><use href="#i-mark"/></svg><span>${esc(codeOf(f.to))}</span><span class="sr"> ${esc(cityOf(f.from))} to ${esc(cityOf(f.to))}</span></h2>
@@ -470,13 +473,13 @@ function detailHTML(f, ro) {
     </div>
     ${!ro && f.notes ? `<div class="note-box"><small class="mono-cap">Notes</small><p>${esc(f.notes)}</p></div>` : ''}
     ${!CONFIG.liveStatus && !ro ? '<p class="quiet">Gates and delays need a flight-data key.</p>' : ''}
-    ${ro ? `<p class="quiet">Times are local to each airport. <a href="${esc(BASE)}">Track your own flights with FlightView</a></p>` : `<div class="acts">
+    ${ro && f._friend ? friendFoot(f) : ro ? `<p class="quiet">Times are local to each airport. <a href="${esc(BASE)}">Track your own flights with FlightView</a></p>` : `<div class="acts">
       ${act('refresh', 'refresh', 'Refresh')}${act('share', f.share_token ? 'link' : 'share', f.share_token ? 'Shared' : 'Share')}${act('ics', 'calendar', 'Calendar')}${act('edit', 'pencil', 'Edit')}${act('del', 'trash', 'Delete')}
     </div>${f.share_token ? '<p class="quiet center">Anyone with the link can see this flight, without your seat, confirmation or notes. <button class="link" data-act="unshare">Stop sharing</button></p>' : ''}`}`;
 }
 function renderDetail() {
-  const f = FLIGHTS.find(x => x.id === DETAIL); if (!f) { DETAIL = null; return renderTab(); }
-  $('#panelBody').innerHTML = `<article class="detail" aria-label="Flight details">${detailHTML(f, !!SHARED)}</article>`;
+  const f = flightById(DETAIL); if (!f) { DETAIL = null; return renderTab(); }
+  $('#panelBody').innerHTML = `<article class="detail" aria-label="Flight details">${detailHTML(f, !!SHARED || !!f._friend)}</article>`;
 }
 
 /* ---------- actions ---------- */
@@ -525,7 +528,7 @@ function exportICS(f) {
 /* ================= live status ================= */
 async function tick(force) {
   if (document.visibilityState !== 'visible') return;
-  $$('[data-cd]').forEach(el => { const f = FLIGHTS.find(x => x.id === el.dataset.cd); if (f) el.textContent = el.hasAttribute('data-short') ? shortCd(countdown(f).main) : countdown(f).main; });
+  $$('[data-cd]').forEach(el => { const f = flightById(el.dataset.cd); if (f) el.textContent = el.hasAttribute('data-short') ? shortCd(countdown(f).main) : countdown(f).main; });
   if (SHARED) return liveShared();
   let redraw = false;
   for (const f of FLIGHTS.filter(active)) {
@@ -537,7 +540,8 @@ async function tick(force) {
     }
     if (ph === 'air') redraw = true;
   }
-  if (redraw && !force) { drawMap(); if (DETAIL) { const f = FLIGHTS.find(x => x.id === DETAIL); const p = $('.prog'); if (f && p) p.outerHTML = progress(f); } }
+  if (tickFriends()) redraw = true;
+  if (redraw && !force) { drawMap(); if (DETAIL) { const f = flightById(DETAIL); const p = $('.prog'); if (f && p) p.outerHTML = progress(f); } }
 }
 function sendReminders() {
   if (!NATIVE) return;
@@ -580,6 +584,10 @@ function findStep(api, prev = {}) {
       <p class="form-msg" role="alert" id="findMsg"></p>
     </form>
     <button class="row-link" data-manual>${ic('pencil')}<span><b>No flight number?</b><small>Enter the airports and times yourself</small></span>${ic('chev-r', 'sm')}</button>
+    <div class="sheet-sep"><span>From your bookings</span></div>
+    <button class="row-link" data-paste>${ic('paste')}<span><b>Paste a confirmation</b><small>An email or itinerary from the airline or agency</small></span>${ic('chev-r', 'sm')}</button>
+    <button class="row-link" data-pkpass>${ic('ticket')}<span><b>Add a boarding pass</b><small>An Apple Wallet pass (.pkpass)</small></span>${ic('chev-r', 'sm')}</button>
+    <div class="inbox-slot">${inboxHTML(2)}</div>
     <div class="sheet-sep"><span>Bring your history</span></div>
     <button class="row-link" data-csv>${ic('upload')}<span><b>Import a CSV</b><small>A Flighty export, or Date, Flight, From, To</small></span>${ic('chev-r', 'sm')}</button>
     <button class="row-link" data-tb>${ic('globe')}<span><b>Import from TripBook</b><small>Flights in your TripBook trips</small></span>${ic('chev-r', 'sm')}</button>`);
@@ -602,6 +610,9 @@ function findStep(api, prev = {}) {
   api.el.querySelector('[data-manual]').onclick = () => { const fd = new FormData(form); manualStep(api, { number: fd.get('number').trim().toUpperCase(), date: fd.get('date') }); };
   api.el.querySelector('[data-csv]').onclick = () => { api.close(); importCSV(); };
   api.el.querySelector('[data-tb]').onclick = () => { api.close(); importTripBook(); };
+  api.el.querySelector('[data-paste]').onclick = () => pasteStep(api);
+  api.el.querySelector('[data-pkpass]').onclick = () => pickPass(api);
+  bindCopy(api.el); refreshInbox(api.el.querySelector('.inbox-slot'), 2);
 }
 function pickStep(api, cands, prev) {
   api.title('Choose your flight');
@@ -997,6 +1008,340 @@ async function sharePassport(year) {
   saveFile(fname, 'image/png', blob); if (!NATIVE) toast('Passport card downloaded');
 }
 
+/* ================= bookings: pasted confirmations, Wallet boarding passes, the email inbox ================= */
+let INBOX = LSJ.get('fv:c:inbox', { address: 'flights@foodscape.blog', items: [] });
+const CABIN_NAMES = { economy: 'Economy', premium: 'Premium economy', business: 'Business', first: 'First' };
+function pasteStep(api, prev = '') {
+  api.title('Paste a confirmation'); api.right('');
+  api.set(`<form class="paste" id="pasteForm">
+      <p class="sheet-text">Copy the whole email from the airline or travel agency, or an itinerary, and paste it here. The text of a boarding-pass barcode works too. FlightView reads the flights, dates and seats; the text itself isn't kept.</p>
+      <label class="sr" for="pasteText">Confirmation text</label>
+      <textarea class="field paste-box" id="pasteText" name="text" required autofocus spellcheck="false" placeholder="Flight 1 of 2  UA 857&#10;Mon, Dec 14, 2026&#10;San Francisco (SFO) → Shanghai (PVG)&#10;Departs 11:05 AM   Arrives 4:10 PM&#10;Confirmation K7Q2ZP · Seat 34K">${esc(prev)}</textarea>
+      <button class="btn black wide" type="submit">${ic('search')}Find flights</button>
+      <p class="form-msg" role="alert"></p>
+    </form>`);
+  const form = api.el.querySelector('#pasteForm');
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const text = form.text.value.trim(), btn = form.querySelector('[type=submit]'), msg = form.querySelector('.form-msg');
+    if (!text) return;
+    btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>Reading…'; msg.textContent = '';
+    try {
+      const r = await apiFetch('/api/parse', { method: 'POST', body: JSON.stringify({ text: text.slice(0, 200000) }) });
+      if (!r.drafts?.length) throw new Error("No flights found in that text. Paste the part with the flight numbers and dates, or add the flight by its number.");
+      draftsStep(api, r, { back: () => pasteStep(api, text) });
+    } catch (err) { msg.textContent = err.message; btn.disabled = false; btn.innerHTML = `${ic('search')}Find flights`; }
+  };
+}
+/* A checklist of flights read from a booking, like the TripBook import. */
+function draftsStep(api, r, { title = 'Flights in this booking', back } = {}) {
+  api.title(title);
+  const have = new Set(FLIGHTS.map(f => `${f.number}|${f.date}`));
+  const list = r.drafts.map(d => ({ ...d, _have: have.has(`${d.number}|${d.date}`), _noRoute: !d.from || !d.to }));
+  const ok = list.filter(d => !d._have && !d._noRoute).length;
+  const facts = d => [d.sched_dep && d.from ? `Departs ${fmtTime(T(d.sched_dep), d.from.tz)}` : 'Time to confirm', d.seat && `Seat ${d.seat}`, CABIN_NAMES[d.cabin]].filter(Boolean).join(' · ');
+  api.set(`<div class="booking-head">
+      <div class="import-sum"><b class="mono">${list.length}</b><span>${list.length === 1 ? 'flight' : 'flights'} found</span></div>
+      ${r.pnr || r.passenger ? `<div class="booking-meta">${r.pnr ? `<span><small>Confirmation</small><b class="mono">${esc(r.pnr)}</b></span>` : ''}${r.passenger ? `<span><small>Passenger</small><b>${esc(r.passenger)}</b></span>` : ''}</div>` : ''}
+    </div>
+    <form class="checklist">${list.map((d, i) => `<label class="check-row"><input type="checkbox" name="i" value="${i}" ${d._have || d._noRoute ? 'disabled' : 'checked'}><span class="stub-route sm"><b>${esc(d.from ? codeOf(d.from) : '···')}</b><i></i><b>${esc(d.to ? codeOf(d.to) : '···')}</b></span>
+      <span class="cr-meta"><b class="mono">${esc(prettyNo(d.number) || 'Flight')}</b> · ${esc(fmtDate(Date.parse(d.date + 'T12:00:00Z'), 'UTC', { day: 'numeric', month: 'short', year: 'numeric' }))}<small>${esc(d._have ? 'Already in FlightView' : d._noRoute ? 'Route not found. Add it by hand with the + button.' : facts(d))}</small></span></label>`).join('')}</form>
+    ${list.some(d => !d.sched_dep && !d._have && !d._noRoute) ? '<p class="quiet">Flights without a departure time can be given one after importing (Edit).</p>' : ''}
+    <button class="btn black wide" data-go ${ok ? '' : 'disabled'}>${ok ? `Add ${ok === list.length ? '' : 'selected '}${ok === 1 ? 'flight' : 'flights'}` : 'Nothing new to add'}</button>
+    ${back ? '<button class="btn wide ghost-wide" data-back>Back</button>' : ''}`);
+  api.el.querySelector('[data-back]')?.addEventListener('click', back);
+  api.el.querySelector('[data-go]').onclick = e => {
+    const pick = [...api.el.querySelectorAll('input[name=i]:checked')].map(x => list[+x.value]).map(({ _have, _noRoute, route_source, ...d }) => ({ ...d, source: 'import' }));
+    if (!pick.length) return toast('Choose at least one flight');
+    runImport(api, pick, e.currentTarget);
+  };
+}
+
+/* Apple Wallet boarding passes: a .pkpass is a zip with pass.json inside. Read it here (no library: the zip's central
+   directory, then DecompressionStream for deflated entries) and let the server read the flight from it. */
+async function zipEntry(buf, name) {
+  const u8 = new Uint8Array(buf), dv = new DataView(buf);
+  let end = -1;
+  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { end = i; break; }
+  if (end < 0) throw new Error("That file isn't a Wallet pass");
+  let p = dv.getUint32(end + 16, true);
+  for (let k = dv.getUint16(end + 10, true); k > 0 && dv.getUint32(p, true) === 0x02014b50; k--) {
+    const method = dv.getUint16(p + 10, true), size = dv.getUint32(p + 20, true), nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true), off = dv.getUint32(p + 42, true);
+    if (new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nl)) === name) {
+      const start = off + 30 + dv.getUint16(off + 26, true) + dv.getUint16(off + 28, true), data = u8.subarray(start, start + size);
+      if (method === 0) return data;
+      if (method === 8 && typeof DecompressionStream !== 'undefined') return new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+      throw new Error("This pass can't be opened here");
+    }
+    p += 46 + nl + xl + cl;
+  }
+  return null;
+}
+function readPassJson(bytes) {
+  const enc = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8';
+  const text = new TextDecoder(enc).decode(bytes).replace(/^﻿/, '');
+  try { return JSON.parse(text); } catch { return JSON.parse(text.replace(/,\s*([}\]])/g, '$1')); } // some issuers leave trailing commas
+}
+function pickPass(api) {
+  const input = document.createElement('input');
+  input.type = 'file'; input.accept = '.pkpass,application/vnd.apple.pkpass'; input.hidden = true;
+  document.body.appendChild(input);
+  input.onchange = async () => {
+    const file = input.files[0]; input.remove(); if (!file) return;
+    api.title('Boarding pass'); api.right('');
+    api.set('<div class="loading"><span></span>Reading the boarding pass…</div>');
+    try {
+      if (file.size > 10e6) throw new Error('That file is too large for a boarding pass');
+      const bytes = await zipEntry(await file.arrayBuffer(), 'pass.json');
+      if (!bytes) throw new Error("That file isn't a Wallet boarding pass");
+      const pass = readPassJson(bytes);
+      if (!pass.boardingPass) throw new Error("That Wallet pass isn't a boarding pass");
+      const r = await apiFetch('/api/parse', { method: 'POST', body: JSON.stringify({ pass }) });
+      if (!r.drafts?.length) throw new Error("No flight found on that pass. Add the flight by its number instead.");
+      draftsStep(api, r, { title: 'Boarding pass', back: () => findStep(api) });
+    } catch (err) {
+      api.set(`<p class="sheet-text">${esc(err.message)}</p><button class="btn wide" data-again>Choose another file</button>`);
+      api.el.querySelector('[data-again]').onclick = () => pickPass(api);
+    }
+  };
+  input.click();
+}
+
+/* The inbox: forward confirmations to flights@foodscape.blog from the address you sign in with. */
+function inboxLine(it) {
+  const from = it.sender || 'an airline';
+  if (it.added) return `Imported ${it.added} ${it.added === 1 ? 'flight' : 'flights'} from an email from ${from}`;
+  return it.skipped ? `No new flights in an email from ${from}; ${it.skipped === 1 ? 'it was' : 'they were'} already here` : `No flights found in an email from ${from}`;
+}
+function inboxHTML(n) {
+  const me = session() || {}, items = (INBOX.items || []).slice(0, n);
+  return `<div class="inbox-card"><div class="ib-main">${ic('mail')}<span><small>Forward booking emails to</small><b class="mono">${esc(INBOX.address)}</b></span></div>
+      <button type="button" class="ib-tab" data-copy="${esc(INBOX.address)}" aria-label="Copy ${esc(INBOX.address)}">${ic('copy')}<small>Copy</small></button></div>
+    <p class="inbox-note">Only mail sent from ${me.email ? `<b>${esc(me.email)}</b>, ` : ''}the address you sign in with, is read. Flights you already have are skipped.</p>
+    ${items.length ? `<ul class="inbox-log" aria-label="Recent email imports">${items.map(it => `<li><span>${esc(inboxLine(it))}${it.flights?.length ? `<small class="mono">${esc(it.flights.map(f => `${f.from}→${f.to}`).join('  '))}</small>` : ''}</span><time>${esc(fmtDate(it.created, undefined, { day: 'numeric', month: 'short' }))}</time></li>`).join('')}</ul>` : ''}`;
+}
+async function refreshInbox(slot, n) {
+  try { INBOX = await apiFetch('/api/inbox'); LSJ.set('fv:c:inbox', INBOX); if (slot?.isConnected) { slot.innerHTML = inboxHTML(n); bindCopy(slot); } } catch {}
+}
+function bindCopy(root) {
+  root.querySelectorAll('[data-copy]').forEach(b => b.onclick = async e => {
+    e.preventDefault(); e.stopPropagation();
+    try { await navigator.clipboard.writeText(b.dataset.copy); toast('Copied'); } catch { prompt('Copy this', b.dataset.copy); }
+  });
+}
+/* Tell the person when an email added flights since they last looked. */
+async function inboxNews() {
+  try {
+    INBOX = await apiFetch('/api/inbox'); LSJ.set('fv:c:inbox', INBOX);
+    const seen = +LS.get('fv:inbox-seen') || 0, fresh = (INBOX.items || []).filter(it => it.created > seen && it.added);
+    LS.set('fv:inbox-seen', String(Math.max(seen, ...(INBOX.items || []).map(it => it.created))));
+    if (seen && fresh.length) { toast(fresh.length === 1 ? inboxLine(fresh[0]) : `Imported flights from ${fresh.length} emails`); await loadFlights(false); }
+  } catch {}
+}
+
+/* ================= friends' flights ================= */
+let FRIENDS = LSJ.get('fv:c:friends', []), FFLIGHTS = [], FRIEND_STATE = LSJ.get('fv:c:friend-state', { following: [], sharing: [], requests: [], invite: null });
+const friendFlight = id => FFLIGHTS.find(f => f.id === id);
+const flightById = id => FLIGHTS.find(f => f.id === id) || friendFlight(id);
+const fname = u => firstName(u) || 'Your friend';
+const possessive = n => `${n}'${/s$/i.test(n) ? '' : 's'}`;
+function setFriends(list) {
+  FRIENDS = list; LSJ.set('fv:c:friends', list);
+  FFLIGHTS = list.flatMap(fr => fr.flights.map(f => ({ ...f, _friend: fr.user, _rel: fr.id, _alerts: fr.alerts }))).sort((a, b) => depT(a) - depT(b));
+}
+setFriends(FRIENDS);
+async function loadFriends() {
+  try {
+    const [fl, st] = await Promise.all([apiFetch('/api/friends/flights'), apiFetch('/api/friends')]);
+    setFriends(fl.friends || []); FRIEND_STATE = st; LSJ.set('fv:c:friend-state', st);
+  } catch { return; }
+  if (DETAIL && !flightById(DETAIL)) closeDetail(); else render();
+}
+let FRIENDS_AT = 0;
+function startSocial() {
+  $('#panelBody').addEventListener('change', onSocialChange);
+  FRIENDS_AT = now(); loadFriends(); inboxNews();
+  const q = new URLSearchParams(location.search), join = q.get('join') || (/\/join\/([a-f0-9]{8,32})\/?$/.exec(location.pathname) || [])[1];
+  if (join && /^[a-f0-9]{8,32}$/.test(join)) {
+    q.delete('join'); history.replaceState(null, '', BASE + (q.toString() ? '?' + q : ''));
+    joinSheet(join);
+  }
+}
+/* Friends' flights refresh every five minutes; the ones in the air also get live positions. */
+function tickFriends() {
+  if (now() - FRIENDS_AT > 5 * 60000) { FRIENDS_AT = now(); loadFriends(); }
+  let air = false;
+  for (const f of FFLIGHTS) {
+    if (phase(f) !== 'air') continue;
+    air = true;
+    if (now() - (LAST_LIVE[f.id] || 0) >= 59000) { LAST_LIVE[f.id] = now(); apiFetch(`/api/friends/live/${f.id}`).then(r => { if (r.position) { LIVE[f.id] = r.position; drawMap(); } }).catch(() => {}); }
+  }
+  return air;
+}
+/* On the map: friends' routes in a second ink, dashed, with the friend's initials on the route (or on the plane). */
+function drawFriends(sel) {
+  if (!map) return;
+  const ink = cssVar('--friend'), all = !sel && TAB === 'up';
+  for (const f of FFLIGHTS) {
+    if (!okPt(f.from) || !okPt(f.to) || cancelled(f) || !isUpcoming(f)) continue;
+    const mine = sel && sel.id === f.id; if (!all && !mine) continue;
+    const pts = arc(f.from, f.to), ph = phase(f), who = initials(f._friend.name || f._friend.email);
+    line(pts, { color: ink, weight: mine ? 3.4 : 2.4, opacity: mine ? 1 : .85, dashArray: '7 7', lineCap: 'butt', interactive: false });
+    L.polyline(pts, { weight: 16, opacity: 0, interactive: true, bubblingMouseEvents: false }).on('click', () => openDetail(f.id)).addTo(arcLayer);
+    if (mine) for (const ap of [f.from, f.to]) {
+      L.circleMarker([ap.lat, ap.lon], { radius: 5, color: ink, weight: 2, fillColor: cssVar('--ground'), fillOpacity: 1, interactive: false }).addTo(apLayer);
+      L.marker([ap.lat, ap.lon], { icon: L.divIcon({ className: '', html: `<span class="ap-label">${esc(codeOf(ap))}</span>`, iconSize: [0, 0], iconAnchor: [0, 0] }), interactive: false, keyboard: false }).addTo(apLayer);
+    }
+    const pos = ph === 'air' ? planeAt(f) : (() => { const p = pts[Math.round(pts.length / 2)]; return { lat: p[0], lon: p[1] }; })();
+    const hdg = ph === 'air' ? (pos.hdg ?? bearing(pts[0], pts[pts.length - 1])) : 0;
+    L.marker([pos.lat, pos.lon], { icon: L.divIcon({ className: '', html: `<div class="fmark${ph === 'air' ? ' air' : ''}${mine ? ' on' : ''}" style="--hdg:${hdg.toFixed(0)}deg"><b>${esc(who)}</b>${ph === 'air' ? `<i>${ic('jet')}</i>` : ''}</div>`, iconSize: [32, 32], iconAnchor: [16, 16] }),
+      zIndexOffset: 900, keyboard: false, title: `${fname(f._friend)}: ${prettyNo(f.number) || 'Flight'} ${codeOf(f.from)} to ${codeOf(f.to)}` }).on('click', () => openDetail(f.id)).addTo(liveLayer);
+  }
+}
+function friendStub(f) {
+  const { d, a, plus } = routeBits(f), tz = f.from?.tz, s = status(f), who = f._friend;
+  const note = s.k === 'late' || s.k === 'bad' || s.k === 'air' ? s.t : '';
+  const label = `${fname(who)}: ${prettyNo(f.number) || 'Flight'}, ${cityOf(f.from)} to ${cityOf(f.to)}, ${fmtDate(d, tz, { weekday: 'long', day: 'numeric', month: 'long' })}${note ? ', ' + note : ''}`;
+  return `<button class="stub friend" data-open="${esc(f.id)}" aria-label="${esc(label)}">
+    <div class="stub-main">
+      <div class="stub-route"><b>${esc(codeOf(f.from))}</b><i aria-hidden="true"></i><b>${esc(codeOf(f.to))}</b><span class="who" aria-hidden="true"><span class="fav">${esc(initials(who.name || who.email))}</span>${esc(fname(who))}</span></div>
+      <div class="stub-meta"><span class="mono">${esc(prettyNo(f.number) || '—')}</span>${note ? `<span class="pill ${s.k} sm"><i aria-hidden="true"></i>${esc(note)}</span>` : `<span>${fmtTime(d, tz)} – ${fmtTime(a, f.to?.tz)}${plusDays(plus)}</span>`}</div>
+      <div class="stub-cities">${esc(cityOf(f.from))} to ${esc(cityOf(f.to))}</div>
+    </div>
+    <div class="stub-tab" aria-hidden="true"><small>${esc(fmtDate(d, tz, { month: 'short' }).toUpperCase())}</small><b>${esc(fmtDate(d, tz, { day: '2-digit' }))}</b><small>${esc(fmtDate(d, tz, { weekday: 'short' }).toUpperCase())}</small></div>
+  </button>`;
+}
+function friendsSection(t = now()) {
+  const st = FRIEND_STATE, fl = FFLIGHTS.filter(f => isUpcoming(f, t)), n = st.following.length;
+  if (!n && !st.sharing.length) return `<div class="friends-cta"><button class="row-link" data-act="friends">${ic('people')}<span><b>Follow friends' flights</b><small>Share yours with people you choose, and see theirs here</small></span>${ic('chev-r', 'sm')}</button></div>`;
+  const head = `<h3 class="group friends-head"><span>Friends</span><button class="btn sm" data-act="friends">${ic('people', 'sm')}${n ? 'Manage' : 'Add'}</button></h3>`;
+  if (!fl.length) {
+    const names = st.following.map(x => fname(x.user)).slice(0, 3);
+    return head + `<p class="friends-none">${n ? `No upcoming flights from ${esc(names.join(', ').replace(/, ([^,]*)$/, ' or $1'))}${n > 3 ? ' and others' : ''}.` : 'Nobody shares their flights with you yet. Send them your invite link from Friends.'}</p>`;
+  }
+  return head + `<div class="stubs">${fl.map(friendStub).join('')}</div>`;
+}
+function requestsHTML() {
+  return FRIEND_STATE.requests.map(r => `<div class="req-card" role="group" aria-label="${esc(`${fname(r.from)} wants to share their flights with you`)}">
+      <span class="av">${esc(initials(r.from.name || r.from.email))}</span>
+      <div class="req-text"><b>${esc(fname(r.from))} wants to share their flights</b><small>${esc(r.from.email)}</small></div>
+      <div class="req-acts"><button class="btn sm black" data-act="req-accept" data-id="${esc(r.id)}">See their flights</button><button class="btn sm" data-act="req-decline" data-id="${esc(r.id)}">Not now</button></div>
+    </div>`).join('');
+}
+function friendFoot(f) {
+  const name = fname(f._friend);
+  return `<div class="set-group friend-alerts"><label class="set-row"><span>${ic('bell')}<span>Alerts about ${esc(possessive(name))} flights<small>Delays, gate changes, take-off and landing</small></span></span><input type="checkbox" class="switch" data-falerts="${esc(f._rel)}" ${f._alerts ? 'checked' : ''}></label></div>
+    <p class="quiet">${esc(name)} shares their flights with you. Their seat, confirmation and notes stay private. <button class="link" data-act="friends">Friends</button></p>`;
+}
+async function setAlerts(rel, on) {
+  try {
+    await apiFetch(`/api/friends/${rel}`, { method: 'PATCH', body: JSON.stringify({ alerts: on }) });
+    FRIENDS.forEach(fr => { if (fr.id === rel) fr.alerts = on; }); setFriends(FRIENDS);
+    FRIEND_STATE.following.forEach(x => { if (x.id === rel) x.alerts = on; });
+    toast(on ? 'Alerts on' : 'Alerts off');
+  } catch (e) { toast(e.message); }
+}
+function onSocialChange(e) { const t = e.target.closest('[data-falerts]'); if (t) setAlerts(t.dataset.falerts, t.checked); }
+const SOCIAL_ACTS = {
+  friends: () => friendsSheet(),
+  'req-accept': a => { const r = FRIEND_STATE.requests.find(x => x.id === a.dataset.id); if (r) acceptSheet(r); },
+  'req-decline': async a => { try { await apiFetch(`/api/friends/${a.dataset.id}`, { method: 'DELETE' }); FRIEND_STATE.requests = FRIEND_STATE.requests.filter(x => x.id !== a.dataset.id); render(); } catch (e) { toast(e.message); } }
+};
+const friendsSummary = () => {
+  const st = FRIEND_STATE, a = st.following.length, b = st.sharing.filter(x => x.status === 'active').length;
+  return a || b ? `You follow ${a} · ${b} ${b === 1 ? 'follows' : 'follow'} you` : 'Share your flights, follow theirs';
+};
+
+/* Accepting: an invitation card (an ink pass with the friend's name), "share mine too", then follow. */
+function followStep(api, name, accept) {
+  api.title('Friends'); api.right('');
+  api.set(`<div class="invite-pass" aria-hidden="true"><div class="ip-main"><small>Invitation</small><b>${esc(name)}</b><span>shares their flights with you</span></div><div class="ip-stub">${ic('people')}</div></div>
+    <p class="sheet-text">${esc(name)}'s upcoming flights will show on your map and under Upcoming, with live status. Seats, confirmation codes and notes stay private.</p>
+    <label class="check-row"><input type="checkbox" name="back" checked><span class="cr-meta"><b>Share my flights with ${esc(name)} too</b><small>You can stop at any time in Friends</small></span></label>
+    <button class="btn black wide" data-go>Follow ${esc(possessive(name))} flights</button>`);
+  api.el.querySelector('[data-go]').onclick = async e => {
+    const btn = e.currentTarget; btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>Following…';
+    try { await accept(api.el.querySelector('[name=back]').checked); api.close(); toast(`You'll see ${possessive(name)} flights now`); await loadFriends(); fitView(); }
+    catch (err) { toast(err.message); btn.disabled = false; btn.textContent = `Follow ${possessive(name)} flights`; }
+  };
+}
+function acceptSheet(r) {
+  const api = openSheet({ title: 'Friends', left: 'Not now', body: '' });
+  followStep(api, fname(r.from), shareBack => apiFetch(`/api/friends/${r.id}/accept`, { method: 'POST', body: JSON.stringify({ shareBack }) }));
+}
+async function joinSheet(code) {
+  const api = openSheet({ title: 'Friends', left: 'Not now', body: '<div class="loading"><span></span>Opening the invitation…</div>' });
+  try {
+    const r = await apiFetch(`/api/friends/invite/${code}`), name = firstName(r.by) || 'Your friend';
+    if (r.self) return api.set('<p class="sheet-text">This is your own invite link. Send it to the people you want to share your flights with: when they open it, they can follow them.</p>');
+    if (r.following) return api.set(`<p class="sheet-text">You already follow ${esc(possessive(name))} flights. They show under Upcoming and on the map.</p>`);
+    followStep(api, name, shareBack => apiFetch(`/api/friends/invite/${code}/accept`, { method: 'POST', body: JSON.stringify({ shareBack }) }));
+  } catch (e) { api.set(`<p class="sheet-text">${esc(e.status === 404 ? 'This invite link has been turned off or has expired. Ask for a new one.' : e.message)}</p>`); }
+}
+
+/* The Friends sheet: requests, the invite link, share by email, who you follow, who follows you, tripmates. */
+function friendsSheet() {
+  let SUG = null;
+  const api = openSheet({ title: 'Friends', left: 'Done', body: '<div class="loading"><span></span>Loading…</div>' });
+  const person = (u, sub, right) => `<div class="person"><span class="av">${esc(initials(u.name || u.email))}</span><span class="pn"><b>${esc(u.name || u.email)}</b><small>${esc(sub)}</small></span>${right}</div>`;
+  const x = (attr, label) => `<button class="round sm person-x" ${attr} aria-label="${esc(label)}">${ic('x', 'sm')}</button>`;
+  const draw = () => {
+    const st = FRIEND_STATE, inv = st.invite;
+    api.set(`<p class="sheet-text">Share your upcoming flights with people you choose, and follow theirs. Friends see where and when you fly, never your seat, confirmation or notes.</p>
+      ${st.requests.map(r => `<div class="req-card">${`<span class="av">${esc(initials(r.from.name || r.from.email))}</span>`}<div class="req-text"><b>${esc(fname(r.from))} wants to share their flights</b><small>${esc(r.from.email)}</small></div>
+        <div class="req-acts"><button class="btn sm black" data-accept="${esc(r.id)}">See their flights</button><button class="btn sm" data-decline="${esc(r.id)}">Not now</button></div></div>`).join('')}
+      ${inv ? `<div class="inbox-card invite-card"><div class="ib-main">${ic('link')}<span><small>Your invite link</small><b class="mono">${esc(inv.url.replace(/^https?:\/\//, ''))}</b></span></div><button type="button" class="ib-tab" data-share-invite aria-label="Share your invite link">${ic('share')}<small>Share</small></button></div>
+          <p class="inbox-note">Anyone who opens it can follow your flights until ${esc(fmtDate(inv.expires, undefined, { day: 'numeric', month: 'long' }))}. <button class="link" data-invite-off>Turn it off</button></p>`
+        : `<button class="btn black wide" data-invite>${ic('link')}Invite with a link</button>`}
+      <form class="share-email" id="shareEmail"><label class="form-row"><span>Or share with someone's TripBook email</span><span class="share-row"><input class="field" type="email" name="email" required placeholder="name@example.com" autocomplete="email" autocapitalize="off" spellcheck="false"><button class="btn black" type="submit">Share</button></span></label><p class="form-msg" role="alert"></p></form>
+      <div class="set-sec"><span>You follow</span></div>
+      ${st.following.length ? `<div class="people">${st.following.map(f => person(f.user, f.user.email, `<label class="mini-switch"><input type="checkbox" class="switch" data-alerts="${esc(f.id)}" ${f.alerts ? 'checked' : ''} aria-label="Alerts about ${esc(possessive(fname(f.user)))} flights"><small>Alerts</small></label>${x(`data-unfollow="${esc(f.id)}"`, `Stop following ${fname(f.user)}`)}`)).join('')}</div>`
+        : '<p class="people-empty">Nobody yet. When someone shares their flights with you, they appear here.</p>'}
+      <div class="set-sec"><span>Sees your flights</span></div>
+      ${st.sharing.length ? `<div class="people">${st.sharing.map(f => person(f.user.name ? f.user : { email: f.user.email }, f.status === 'active' ? (f.user.name ? f.user.email : 'Following') : 'Invited · waiting for them to accept', x(`data-unshare="${esc(f.id)}"`, `Stop sharing with ${f.user.name || f.user.email}`))).join('')}</div>`
+        : '<p class="people-empty">Nobody yet. Send your invite link, or share with an email above.</p>'}
+      <div class="sug-slot">${SUG === null ? '' : sugHTML()}</div>
+      <p class="quiet center"><button class="link" data-paste-invite>Have an invite link? Open it here</button></p>`);
+    bind();
+  };
+  const sugHTML = () => SUG.length ? `<div class="set-sec"><span>From your trips</span></div><div class="people">${SUG.map(s => person(s, s.trips.length ? `Tripmate on ${s.trips.join(', ')}` : s.email, `<button class="btn sm" data-suggest="${esc(s.email)}">Share</button>`)).join('')}</div>` : '';
+  const shareWith = async (email, btn) => {
+    const msg = api.el.querySelector('#shareEmail .form-msg'); msg.textContent = ''; if (btn) btn.disabled = true;
+    try {
+      const r = await apiFetch('/api/friends', { method: 'POST', body: JSON.stringify({ email }) });
+      toast(r.known ? `Shared. ${email} sees a request next time they open FlightView` : `Shared. ${email} sees it once they sign in to FlightView with that address`);
+      await reload();
+    } catch (e) { msg.textContent = e.message; if (btn) btn.disabled = false; }
+  };
+  const reload = async () => { try { FRIEND_STATE = await apiFetch('/api/friends'); LSJ.set('fv:c:friend-state', FRIEND_STATE); } catch (e) { toast(e.message); } if (SUG) SUG = SUG.filter(s => !FRIEND_STATE.sharing.some(f => f.user.email === s.email)); draw(); render(); };
+  const bind = () => {
+    const el = api.el;
+    el.querySelector('#shareEmail').onsubmit = e => { e.preventDefault(); shareWith(e.target.email.value.trim(), e.target.querySelector('[type=submit]')); };
+    const on = (sel, fn) => { const b = el.querySelector(sel); if (b) b.onclick = fn; };
+    on('[data-invite]', async e => { e.currentTarget.disabled = true; try { FRIEND_STATE.invite = await apiFetch('/api/friends/invite', { method: 'POST' }); draw(); shareInvite(); } catch (err) { toast(err.message); } });
+    on('[data-share-invite]', shareInvite);
+    on('[data-invite-off]', async () => { try { await apiFetch('/api/friends/invite', { method: 'DELETE' }); FRIEND_STATE.invite = null; draw(); toast('The link no longer works'); } catch (err) { toast(err.message); } });
+    el.querySelector('[data-paste-invite]').onclick = () => { const v = prompt('Paste the invite link'); const code = (/(?:join[=/])([a-f0-9]{8,32})/.exec(v || '') || [])[1]; if (code) { api.close(); joinSheet(code); } else if (v) toast("That isn't a FlightView invite link"); };
+    el.querySelectorAll('[data-accept]').forEach(b => b.onclick = () => { const r = FRIEND_STATE.requests.find(x => x.id === b.dataset.accept); api.close(); if (r) acceptSheet(r); });
+    el.querySelectorAll('[data-decline]').forEach(b => b.onclick = async () => { try { await apiFetch(`/api/friends/${b.dataset.decline}`, { method: 'DELETE' }); await reload(); } catch (err) { toast(err.message); } });
+    el.querySelectorAll('[data-alerts]').forEach(b => b.onchange = () => setAlerts(b.dataset.alerts, b.checked));
+    el.querySelectorAll('[data-unfollow]').forEach(b => b.onclick = async () => {
+      const f = FRIEND_STATE.following.find(x => x.id === b.dataset.unfollow);
+      if (!(await confirmSheet(`Stop following ${fname(f?.user)}?`, `${possessive(fname(f?.user))} flights leave your map. They can share with you again later.`, 'Stop following'))) return;
+      try { await apiFetch(`/api/friends/${b.dataset.unfollow}`, { method: 'DELETE' }); await reload(); loadFriends(); } catch (err) { toast(err.message); }
+    });
+    el.querySelectorAll('[data-unshare]').forEach(b => b.onclick = async () => {
+      const f = FRIEND_STATE.sharing.find(x => x.id === b.dataset.unshare), who = f?.user.name || f?.user.email || 'them';
+      if (!(await confirmSheet(`Stop sharing with ${who}?`, `${who} won't see your flights any more.`, 'Stop sharing'))) return;
+      try { await apiFetch(`/api/friends/${b.dataset.unshare}`, { method: 'DELETE' }); await reload(); } catch (err) { toast(err.message); }
+    });
+    el.querySelectorAll('[data-suggest]').forEach(b => b.onclick = () => shareWith(b.dataset.suggest, b));
+  };
+  const shareInvite = () => { const inv = FRIEND_STATE.invite; if (inv) shareLink('Follow my flights', `Follow my flights on FlightView`, inv.url); };
+  draw(); reload();
+  apiFetch('/api/friends/suggestions').then(r => { SUG = (r.suggestions || []).filter(s => !FRIEND_STATE.sharing.some(f => f.user.email === s.email)); const slot = api.el.querySelector('.sug-slot'); if (slot) { slot.innerHTML = sugHTML(); bind(); } }).catch(() => {});
+}
+
 /* ================= settings ================= */
 function settingsSheet() {
   const me = session() || {};
@@ -1009,12 +1354,15 @@ function settingsSheet() {
         <div class="set-row"><span>Distance</span>${seg('units', [['km', 'km'], ['mi', 'mi']], PREF.units)}</div>
         <div class="set-row"><span>Clock</span>${seg('clock', [['24', '24 h'], ['12', '12 h']], PREF.clock)}</div>
         ${NATIVE ? `<label class="set-row"><span>Lock with Face ID</span><input type="checkbox" class="switch" name="lock" ${lockOn ? 'checked' : ''}></label>` : ''}</div>
+      <div class="menu-list">${row('data-x="friends"', 'people', 'Friends', friendsSummary())}</div>
+      <div class="set-sec"><span>Import by email</span></div><div class="inbox-slot">${inboxHTML(3)}</div>
       <div class="menu-list">${row('data-x="csv"', 'download', 'Export all flights', 'A CSV file, in the same columns as a Flighty export')}
         ${row('data-x="tb"', 'external', 'Open TripBook', 'Plan trips with the same account')}
         ${row('data-x="out"', 'signout', 'Sign out', HOSTED ? 'Signs you out of TripBook on this site too' : '')}
         ${row('data-x="del"', 'trash', 'Delete FlightView data', 'Removes all your flights. Your TripBook account stays.', 'danger')}</div>
       <p class="quiet center">Map data and tiles © OpenStreetMap contributors. Routes from adsbdb, positions from adsb.lol, airports from mwgg/Airports, airlines from OpenFlights.</p>`,
     mount: api => {
+      bindCopy(api.el); refreshInbox(api.el.querySelector('.inbox-slot'), 3);
       api.el.addEventListener('change', e => {
         const t = e.target; if (t.name === 'theme') { LS.set('fv:theme', t.value); applyTheme(t.value); }
         if (t.name === 'units') { LS.set('fv:units', t.value); render(); }
@@ -1024,6 +1372,7 @@ function settingsSheet() {
       api.el.addEventListener('click', async e => {
         const x = e.target.closest('[data-x]')?.dataset.x; if (!x) return;
         if (x === 'csv') exportCSV();
+        if (x === 'friends') { api.close(); friendsSheet(); }
         if (x === 'tb') { if (NATIVE) postNative({ type: 'openTripBook' }); else location.href = HOSTED ? '/travel/tripbook/' : TB_SERVER + '/'; }
         if (x === 'out') signOut();
         if (x === 'del') {
