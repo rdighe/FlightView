@@ -7,7 +7,8 @@
     "data": "node tools/build-data.mjs",
     "deploy:web": "npm run build && node tools/deploy-web.mjs",
     "deploy:server": "cd server && wrangler deploy",
-    "export:foodscape": "npm run build && node tools/export-web.mjs ../foodscape.blog/public/travel/flightview"
+    "export:foodscape": "npm run build && node tools/export-web.mjs ../foodscape.blog/public/travel/flightview",
+    "test": "node --test web/tests/*.test.mjs server/tests/*.test.js && node server/test/status.test.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.166.0"
