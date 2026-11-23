@@ -15,7 +15,7 @@ same TripBook account signs you in to both. It runs as an iPhone app and as a we
 |---|---|
 | `web/` | The app UI: `index.html`, `styles.css`, `shell.js` (session, API, appearance, sheets, sign-in), `app.js` (map, flight panel, detail, add/import, passport, settings, shared flights), a service worker, manifest and icons. |
 | `server/` | One Cloudflare Worker: the flights API (D1), lookup and live position, the website (Workers KV) and share links. See `server/README.md`. |
-| `app/` | The Expo iOS app: a native shell around the bundled web app. It adds Google and Apple sign-in (through TripBook's server), an optional Face ID lock, flight notifications and the share sheet. |
+| `app/` | The Expo iOS app: a native shell around the bundled web app. It adds Google and Apple sign-in (through TripBook's server), an optional Face ID lock, flight notifications (local reminders, and push alerts from the server once `eas init` has set the EAS project id) and the share sheet. |
 | `tools/build.mjs` | Inlines Leaflet, the fonts, the CSS and JS into `dist/index.html` (website) and `app/web/bundle.js` (iOS app). |
 | `tools/deploy-web.mjs` | Uploads `dist/` to the Worker's `SITE` KV namespace (`--local` for `wrangler dev`). |
 | `tools/export-web.mjs` | Copies `dist/` into another site's folder (foodscape.blog). |
@@ -80,6 +80,9 @@ npx eas-cli@latest init       # creates @foodscape/flightview and writes extra.e
 npx eas-cli@latest update:configure   # adds updates.url for over-the-air updates
 npx eas-cli@latest build -p ios --auto-submit
 ```
+Push alerts start working once `extra.eas.projectId` exists (the app skips push registration quietly until then); the
+iOS build needs the push notification capability, which the `expo-notifications` plugin adds.
+
 When prompted: sign in to Expo (`foodscape`) and your Apple ID, **reuse** the existing distribution certificate, let EAS
 create the provisioning profile and the App Store Connect app, and **reuse** the existing "[Expo] EAS Submit" API key.
 Sign in with Apple must be enabled for the new bundle ID (EAS offers to do it). The build lands in TestFlight in about
@@ -90,4 +93,5 @@ Sign in with Apple must be enabled for the new bundle ID (EAS offers to do it). 
 - Map data and tiles © OpenStreetMap contributors (ODbL).
 - Airports: [mwgg/Airports](https://github.com/mwgg/Airports) (MIT). Airlines: [OpenFlights](https://openflights.org/data.html) (ODbL 1.0).
 - Routes: [adsbdb](https://www.adsbdb.com/). Live positions: [adsb.lol](https://adsb.lol/) (ODbL). Optional live status: AeroDataBox.
+- Weather: [Open-Meteo](https://open-meteo.com/) (CC BY 4.0).
 - Fonts: Bricolage Grotesque, Figtree, Space Mono (SIL Open Font License 1.1).
