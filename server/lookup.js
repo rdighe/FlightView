@@ -1,10 +1,12 @@
 // Flight data from outside services:
+//   - FlightStats (flightstats.js; free, no key): every leg of a number on a date, with times, gates and aircraft.
 //   - AeroDataBox (RapidAPI, only with the AERODATABOX_KEY secret): schedules, live times, terminals, gates, aircraft.
 //   - adsbdb (free, no key): the route a callsign usually flies, for adding flights without AeroDataBox.
 //   - adsb.lol (free, no key): where a callsign's aircraft is right now.
 // Upstream answers are cached briefly (AeroDataBox's in D1 too, shared by everyone; see adbGet), and upstream errors
 // never reach the client verbatim.
 import { airportByIata, airportByIcao, aircraftName, callsignFor, distanceKm, parseFlightNumber } from './data.js';
+import { flightstatsLookup, fsEnabled } from './flightstats.js';
 
 const UA = 'FlightView/1.0 (+https://flightview.rohandighe1.workers.dev)';
 const ADB_HOST = 'aerodatabox.p.rapidapi.com';
@@ -212,8 +214,13 @@ export async function aerodataboxByReg(env, reg, date, maxAge = 300) {
 /** Drop shared answers older than three days (run from the cron). */
 export const pruneAdbCache = env => env.DB.prepare('DELETE FROM fv_adb_cache WHERE fetched < ?').bind(Date.now() - 3 * 864e5).run();
 
-/** Lookup used by /api/lookup and TripBook import: AeroDataBox when there is a key, else adsbdb. */
+/** Lookup used by /api/lookup and TripBook import: FlightStats, then AeroDataBox when there is a key, then adsbdb.
+ *  Every leg the number flies that day comes back, so the person picks theirs (UA 794: SAV→EWR, EWR→SFO, SFO→SAN). */
 export async function lookupFlight(env, number, date) {
+  if (fsEnabled(env)) {
+    try { const c = await flightstatsLookup(env, number, date); if (c.length) return { candidates: c, source: 'flightstats' }; }
+    catch (e) { if (!(e instanceof UpstreamError)) throw e; console.error('FlightStats lookup failed', e.message); }
+  }
   if (env.AERODATABOX_KEY) {
     try { const c = await aerodataboxLookup(env, number, date); if (c.length) return { candidates: c, source: 'aerodatabox' }; }
     catch (e) { console.error('AeroDataBox lookup failed', e.message); } // fall back to adsbdb below

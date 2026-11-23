@@ -39,7 +39,7 @@ const firstName = n => String(n || '').trim().split(/\s+/)[0] || '';
 const STATUSES = ['scheduled', 'delayed', 'departed', 'en-route', 'landed', 'arrived', 'cancelled', 'diverted', 'unknown'];
 const CABINS = ['economy', 'premium', 'business', 'first', ''];
 const REASONS = ['leisure', 'business', 'other', ''];
-const SOURCES = ['manual', 'adsbdb', 'aerodatabox', 'import', 'tripbook'];
+const SOURCES = ['manual', 'adsbdb', 'aerodatabox', 'flightstats', 'import', 'tripbook'];
 const str = (v, max = 120) => (v == null ? '' : String(v)).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max);
 const oneOf = (v, list, dflt) => list.includes(v) ? v : dflt;
 const time = v => { if (v == null || v === '') return null; const t = Date.parse(v); return isFinite(t) ? new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z') : null; };
@@ -77,6 +77,8 @@ function normalize(b, prev = {}) {
   f.cabin = oneOf(b.cabin, CABINS, ''); f.reason = oneOf(b.reason, REASONS, '');
   f.confirmation = str(b.confirmation, 40); f.notes = str(b.notes, 4000);
   f.source = oneOf(b.source, SOURCES, prev.source || 'manual');
+  // FlightStats' id for this leg, so refreshes read its own page (flightstats.js).
+  if (b.fs_id !== undefined) f.fs_id = /^\d{1,15}$/.test(String(b.fs_id)) ? String(b.fs_id) : '';
   f.distance_km = distanceKm(f.from, f.to);
   f.duration_min = durationMin(f.sched_dep, f.sched_arr);
   return { flight: f };

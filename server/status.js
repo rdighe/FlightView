@@ -3,6 +3,7 @@
 // Open-Meteo. Used by api.js (on request) and alerts.js (the cron).
 import { aerodataboxByReg, aerodataboxLookup, cached, getJson, livePosition, UpstreamError } from './lookup.js';
 import { distanceKm, localToUtc } from './data.js';
+import { flightstatsLeg, fsEnabled } from './flightstats.js';
 
 const MIN = 6e4, HOUR = 36e5, DAY = 864e5;
 const T = s => (s ? Date.parse(s) : NaN);
@@ -60,6 +61,13 @@ export function applyLeg(f, leg) {
 /** Fresh times, gates and status for one flight: AeroDataBox within the quota rules (shared with everyone on the same
  *  flight), else the clock. */
 export async function refreshFlight(env, f, now = Date.now()) {
+  const fsTtl = fsEnabled(env) ? refreshTtl(f, now) : 0;
+  if (fsTtl) {
+    let leg = null;
+    try { leg = await flightstatsLeg(env, f, fsTtl); }
+    catch (e) { if (!(e instanceof UpstreamError)) throw e; console.error(e.message); } // AeroDataBox or the clock below
+    if (leg && leg.from.iata === f.from?.iata) { if (leg.fs_id) f.fs_id = leg.fs_id; return applyLeg(f, leg); }
+  }
   const ttl = env.AERODATABOX_KEY ? refreshTtl(f, now) : 0;
   if (ttl) {
     let legs = [];

@@ -855,8 +855,10 @@ function detailsStep(api, c, prev) {
       <div class="form-grid"><label class="form-row"><span>Departs (${esc(codeOf(c.from))} time)</span><input class="field mono" type="time" name="dep" required></label>
       <label class="form-row"><span>Arrives (${esc(codeOf(c.to))} time)</span><input class="field mono" type="time" name="arr" required></label></div>`
       : `<div class="times-ok"><div><small class="mono-cap">Departs</small><b class="mono">${fmtTime(T(c.sched_dep), c.from?.tz)}</b><span>${esc(fmtDate(T(c.sched_dep), c.from?.tz))}</span></div>${ic('arrow-r')}<div><small class="mono-cap">Arrives</small><b class="mono">${fmtTime(T(c.sched_arr), c.to?.tz)}</b><span>${esc(fmtDate(T(c.sched_arr), c.to?.tz))}</span></div></div>`}
+    ${c.source === 'adsbdb' ? `<p class="sheet-text">This is the route ${esc(prettyNo(c.number))} usually flies. <button type="button" class="link" data-wrong-route>Wrong route? Choose the airports</button></p>` : ''}
     ${extrasHTML()}<p class="form-msg" role="alert"></p><button hidden></button></form>`);
   const form = api.el.querySelector('form'), dep = form.querySelector('[name=dep]'), arr = form.querySelector('[name=arr]');
+  const wrong = form.querySelector('[data-wrong-route]'); if (wrong) wrong.onclick = () => manualStep(api, { number: c.number || prev.number, date: c.date || prev.date });
   let arrTouched = false;
   dep?.addEventListener('input', () => { if (arrTouched || !dep.value) return; const d = zoned(depL.date, dep.value, c.from?.tz); arr.value = localParts(estArr(d, c.from, c.to), c.to?.tz).time; });
   arr?.addEventListener('input', () => { arrTouched = true; });
