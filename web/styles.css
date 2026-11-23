@@ -599,6 +599,112 @@ body.pp-open #app { visibility: hidden; }
 .top li:not(:first-child) .bar i { background: color-mix(in srgb, var(--accent) 55%, var(--line-2)); }
 .pp-empty { padding: 30px 16px; background: var(--card); border-radius: 18px; max-width: none; }
 
+/* ---------- bookings: paste, boarding passes, the email inbox ---------- */
+:root { --friend: #34558B; --friend-soft: rgba(52, 85, 139, .12); }
+:root[data-theme="dark"] { --friend: #9DB4E0; --friend-soft: rgba(157, 180, 224, .14); }
+.paste-box { min-height: 220px; font: 500 14px/1.5 var(--mono); letter-spacing: 0; resize: vertical; margin-bottom: 14px; }
+.paste-box::placeholder { line-height: 1.5; }
+.booking-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.booking-head .import-sum { margin: 0; }
+.booking-meta { display: flex; gap: 18px; }
+.booking-meta span { display: grid; gap: 4px; }
+.booking-meta small { font: 700 9.5px/1 var(--mono); letter-spacing: .2em; text-transform: uppercase; color: var(--ink-3); }
+.booking-meta b { font-size: 15px; font-weight: 650; }
+.booking-meta b.mono { font-size: 16px; }
+.btn.ghost-wide { margin-top: 8px; background: none; color: var(--accent-deep); }
+.inbox-slot { margin-top: 12px; }
+/* The forwarding address as a stub: the address on the main part, Copy on the tab. */
+.inbox-card { --tab: 76px; display: grid; grid-template-columns: minmax(0, 1fr) var(--tab); background: var(--card); border-radius: 16px; min-height: 72px;
+  -webkit-mask: radial-gradient(circle 9px at calc(100% - var(--tab)) 0, #0000 97%, #000) top / 100% 51% no-repeat, radial-gradient(circle 9px at calc(100% - var(--tab)) 100%, #0000 97%, #000) bottom / 100% 51% no-repeat;
+  mask: radial-gradient(circle 9px at calc(100% - var(--tab)) 0, #0000 97%, #000) top / 100% 51% no-repeat, radial-gradient(circle 9px at calc(100% - var(--tab)) 100%, #0000 97%, #000) bottom / 100% 51% no-repeat; }
+.ib-main { display: flex; align-items: center; gap: 14px; padding: 13px 12px 13px 16px; min-width: 0; }
+.ib-main > .ic { color: var(--accent); }
+.ib-main span { display: grid; gap: 5px; min-width: 0; }
+.ib-main small { font: 700 9.5px/1 var(--mono); letter-spacing: .2em; text-transform: uppercase; color: var(--ink-3); }
+.ib-main b { font-size: 15.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; letter-spacing: 0; }
+.ib-tab { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; color: var(--ink); border-radius: 0 16px 16px 0; }
+.ib-tab::before { content: ""; position: absolute; left: -1px; top: 12px; bottom: 12px; border-left: 2px dashed var(--line); }
+.ib-tab small { font: 700 9.5px/1 var(--mono); letter-spacing: .18em; text-transform: uppercase; color: var(--accent-deep); }
+.ib-tab:hover { background: var(--sunk); }
+.ib-tab:focus-visible { outline-offset: -4px; }
+.inbox-note { margin: 9px 2px 0; font-size: 13px; color: var(--ink-3); text-wrap: pretty; }
+.inbox-note b { font-weight: 650; color: var(--ink-2); }
+.inbox-log { list-style: none; margin: 10px 0 0; padding: 2px 14px; background: var(--card); border-radius: 14px; }
+.inbox-log li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 10px 0; font-size: 13.5px; color: var(--ink-2); }
+.inbox-log li + li { border-top: 1px solid var(--line); }
+.inbox-log small { display: block; margin-top: 3px; font-size: 11.5px; color: var(--ink-3); letter-spacing: .04em; white-space: pre-wrap; }
+.inbox-log time { flex: none; font: 700 11px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+.set-sec { display: flex; align-items: center; gap: 12px; margin: 24px 0 10px; font: 700 10.5px/1 var(--mono); letter-spacing: .2em; text-transform: uppercase; color: var(--ink-3); }
+.set-sec::before, .set-sec::after { content: ""; flex: 1; border-top: 1.5px dashed var(--line-2); }
+.set-sec + .inbox-slot { margin-top: 0; }
+
+/* ---------- friends ---------- */
+.fav { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--friend); color: var(--card); font: 700 9.5px/1 var(--mono); letter-spacing: .02em; flex: none; }
+.stub.friend .stub-route i { color: var(--friend); background: linear-gradient(90deg, currentColor 50%, transparent 50%) 0 50% / 10px 2px repeat-x; height: 2px; }
+.stub .who { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; font-weight: 650; color: var(--friend); }
+.stub .who > :last-child { overflow: hidden; text-overflow: ellipsis; }
+.stub.friend .stub-tab small { color: var(--friend); }
+.friends-head { align-items: center; }
+.friends-head .btn { margin-left: auto; min-height: 34px; padding: 0 12px; font: 650 13.5px/1 var(--text); letter-spacing: 0; }
+.friends-none { margin: 0 2px; font-size: 14px; color: var(--ink-3); }
+.friends-cta { margin-top: 26px; }
+.friends-cta .row-link > .ic:first-child { color: var(--friend); }
+.req-card { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; align-items: center; padding: 14px 14px 12px; margin: 4px 0 12px; background: var(--card); border-radius: 16px; box-shadow: inset 0 0 0 1.5px var(--friend-soft); }
+.req-card .av { background: var(--friend); color: var(--card); width: 40px; height: 40px; }
+.req-text b { display: block; font-weight: 650; font-size: 15px; line-height: 1.3; }
+.req-text small { display: block; font-size: 13px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
+.req-acts { grid-column: 1 / -1; display: flex; gap: 8px; margin-top: 8px; }
+.req-acts .btn { flex: 1; }
+.friend-by { display: inline-flex; align-items: center; gap: 8px; color: var(--friend); }
+.friend-by .fav { width: 24px; height: 24px; }
+.friend-alerts { margin-top: 20px; }
+.friend-alerts .set-row > span { display: flex; align-items: center; gap: 12px; }
+.friend-alerts .set-row > span > .ic { color: var(--friend); }
+.friend-alerts small { display: block; font-weight: 450; font-size: 13px; color: var(--ink-3); }
+/* Map: the friend's initials ride their route (or their plane). */
+.fmark { position: relative; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--card); color: var(--friend); box-shadow: 0 0 0 2px var(--friend), 0 2px 8px rgba(27, 26, 23, .25); cursor: pointer; }
+.fmark b { font: 700 11px/1 var(--mono); letter-spacing: .02em; }
+.fmark.on { background: var(--friend); color: var(--card); }
+.fmark i { position: absolute; right: -9px; top: -9px; width: 20px; height: 20px; border-radius: 50%; background: var(--friend); color: var(--card); display: grid; place-items: center; box-shadow: 0 0 0 2px var(--card); }
+.fmark i .ic { width: 14px; height: 14px; transform: rotate(var(--hdg)); }
+/* The invitation: an ink pass with the friend's name, as in the boarding pass. */
+.invite-pass { --tab: 84px; display: grid; grid-template-columns: minmax(0, 1fr) var(--tab); background: var(--pass); color: var(--on-pass); border-radius: 16px; margin: 4px 0 16px;
+  -webkit-mask: radial-gradient(circle 10px at calc(100% - var(--tab)) 0, #0000 97%, #000) top / 100% 51% no-repeat, radial-gradient(circle 10px at calc(100% - var(--tab)) 100%, #0000 97%, #000) bottom / 100% 51% no-repeat;
+  mask: radial-gradient(circle 10px at calc(100% - var(--tab)) 0, #0000 97%, #000) top / 100% 51% no-repeat, radial-gradient(circle 10px at calc(100% - var(--tab)) 100%, #0000 97%, #000) bottom / 100% 51% no-repeat; }
+.ip-main { padding: 18px 16px 18px 20px; min-width: 0; display: grid; gap: 6px; }
+.ip-main small { font: 700 10px/1 var(--mono); letter-spacing: .2em; text-transform: uppercase; color: var(--pass-accent); }
+.ip-main b { font: 700 34px/1 var(--display); letter-spacing: -.02em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ip-main span { font: 700 11px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--pass-dim); }
+.ip-stub { position: relative; display: grid; place-items: center; color: var(--pass-accent); }
+.ip-stub::before { content: ""; position: absolute; left: -1px; top: 14px; bottom: 14px; border-left: 2px dashed var(--pass-line); }
+.ip-stub .ic { width: 30px; height: 30px; }
+.share-email { margin-top: 18px; }
+.share-email .form-row { margin-bottom: 0; }
+.share-row { display: flex; gap: 8px; }
+.share-row .field { flex: 1; min-width: 0; }
+.share-row .btn { min-height: 48px; border-radius: 24px; }
+.invite-card { margin-top: 4px; }
+.people { background: var(--card); border-radius: 16px; padding: 0 14px; }
+.person { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 10px 0; }
+.person + .person { border-top: 1px solid var(--line); }
+.person .av { width: 38px; height: 38px; font-size: 12px; }
+.pn { flex: 1; min-width: 0; }
+.pn b { display: block; font-weight: 650; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pn small { display: block; font-size: 12.5px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.person-x { width: 36px; height: 36px; color: var(--ink-3); }
+.mini-switch { display: grid; justify-items: center; gap: 3px; }
+.mini-switch small { font: 700 8.5px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--ink-3); }
+.mini-switch .switch { width: 42px; height: 26px; }
+.mini-switch .switch::after { width: 22px; height: 22px; }
+.mini-switch .switch:checked::after { transform: translateX(16px); }
+.people-empty { margin: 0 2px; font-size: 14px; color: var(--ink-3); }
+.checklist { grid-template-columns: minmax(0, 1fr); }
+.checklist .cr-meta small { white-space: normal; }
+.check-row .stub-route { flex: none; } .check-row .stub-route.sm i { flex: 0 0 22px; }
+.check-row + .btn.black, .invite-pass ~ .check-row { margin-bottom: 14px; }
+.friend-alerts .set-row { padding: 12px 0; }
+.people .av, .person .av { background: var(--friend); color: var(--card); }
+
 /* ---------- desktop: a left panel over the map ---------- */
 @media (min-width: 900px) {
   #app { --panel-h: 0px; }

@@ -1,0 +1,71 @@
+Received: from mail-sor-f41.google.com (mail-sor-f41.google.com [209.85.220.41])
+        by mx.cloudflare.net with ESMTPS id abc123
+        for <flights@foodscape.blog>; Fri, 20 Nov 2026 17:20:41 +0000
+Authentication-Results: mx.cloudflare.net;
+	dkim=pass header.d=example.com;
+	spf=pass smtp.mailfrom=maya@example.com;
+	dmarc=pass header.from=example.com
+MIME-Version: 1.0
+From: Maya Chen <Maya@Example.com>
+Date: Fri, 20 Nov 2026 09:20:33 -0800
+Message-ID: <CAF8qX=1abc@mail.example.com>
+Subject: =?UTF-8?Q?Fwd:_eTicket_Itinerary_and_Receipt_for_Confirmation_K7Q2ZP?=
+To: flights@foodscape.blog
+Content-Type: multipart/alternative; boundary="000000000000a1b2c3d4e5f6"
+
+--000000000000a1b2c3d4e5f6
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: quoted-printable
+
+---------- Forwarded message ---------
+From: United Airlines <unitedairlines@united.com>
+Date: Fri, Nov 20, 2026 at 9:14 AM
+Subject: eTicket Itinerary and Receipt for Confirmation K7Q2ZP
+To: <maya@example.com>
+
+
+UNITED
+
+Thanks for your purchase with United. Your confirmation number is K7Q2ZP.
+
+Flight 1 of 2  UA 857
+Mon, Dec 14, 2026
+San Francisco, CA, US (SFO) =E2=86=92 Shanghai, CN (PVG)
+Departs 11:05 AM     Arrives 4:10 PM (+1 day)
+Boeing 777-300ER  =C2=B7  United Economy (K)
+
+Flight 2 of 2  UA 858
+Mon, Dec 28, 2026
+Shanghai, CN (PVG) =E2=86=92 San Francisco, CA, US (SFO)
+Departs 12:45 PM     Arrives 8:55 AM
+Boeing 777-300ER  =C2=B7  United Economy (K)
+
+Traveler Details
+CHEN/MAYA
+Seats: 34K / 41C
+eTicket number: 0162345678901
+MileagePlus: XXXXX123
+
+Total: 1,284.20 USD
+
+--000000000000a1b2c3d4e5f6
+Content-Type: text/html; charset="UTF-8"
+Content-Transfer-Encoding: base64
+
+PGh0bWw+PGJvZHk+PHA+LS0tLS0tLS0tLSBGb3J3YXJkZWQgbWVzc2FnZSAtLS0tLS0tLS08YnI+
+RnJvbTogVW5pdGVkIEFpcmxpbmVzICZsdDt1bml0ZWRhaXJsaW5lc0B1bml0ZWQuY29tJmd0Ozxi
+cj5EYXRlOiBGcmksIE5vdiAyMCwgMjAyNiBhdCA5OjE0IEFNPGJyPlN1YmplY3Q6IGVUaWNrZXQg
+SXRpbmVyYXJ5IGFuZCBSZWNlaXB0IGZvciBDb25maXJtYXRpb24gSzdRMlpQPC9wPjx0YWJsZT48
+dHI+PHRkPkNvbmZpcm1hdGlvbiBudW1iZXI8L3RkPjx0ZD48Yj5LN1EyWlA8L2I+PC90ZD48L3Ry
+PjwvdGFibGU+PHRhYmxlPjx0cj48dGQ+RmxpZ2h0IDEgb2YgMiZuYnNwOyBVQSA4NTc8L3RkPjwv
+dHI+PHRyPjx0ZD5Nb24sIERlYyAxNCwgMjAyNjwvdGQ+PC90cj48dHI+PHRkPlNhbiBGcmFuY2lz
+Y28sIENBLCBVUyAoU0ZPKSAmcmFycjsgU2hhbmdoYWksIENOIChQVkcpPC90ZD48L3RyPjx0cj48
+dGQ+RGVwYXJ0cyAxMTowNSBBTTwvdGQ+PHRkPkFycml2ZXMgNDoxMCBQTSAoKzEgZGF5KTwvdGQ+
+PC90cj48L3RhYmxlPjx0YWJsZT48dHI+PHRkPkZsaWdodCAyIG9mIDImbmJzcDsgVUEgODU4PC90
+ZD48L3RyPjx0cj48dGQ+TW9uLCBEZWMgMjgsIDIwMjY8L3RkPjwvdHI+PHRyPjx0ZD5TaGFuZ2hh
+aSwgQ04gKFBWRykgJnJhcnI7IFNhbiBGcmFuY2lzY28sIENBLCBVUyAoU0ZPKTwvdGQ+PC90cj48
+dHI+PHRkPkRlcGFydHMgMTI6NDUgUE08L3RkPjx0ZD5BcnJpdmVzIDg6NTUgQU08L3RkPjwvdHI+
+PC90YWJsZT48cD5UcmF2ZWxlciBEZXRhaWxzPGJyPkNIRU4vTUFZQTxicj5TZWF0czogMzRLIC8g
+NDFDPC9wPjwvYm9keT48L2h0bWw+
+
+--000000000000a1b2c3d4e5f6--

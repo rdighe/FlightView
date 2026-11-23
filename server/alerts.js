@@ -7,6 +7,8 @@
 //     (fv_notify_log, so nothing is sent twice) and sends through the Expo push service (no key needed).
 import { aerodataboxLookup, pruneAdbCache, UpstreamError } from './lookup.js';
 import { applyLeg, arrMs, connections, depMs, hasDeparted, hasLanded, matchLeg, refreshTtl } from './status.js';
+import { flightstatsLeg, fsEnabled } from './flightstats.js';
+import { friendWatchers } from './friends.js';
 
 const MIN = 6e4, HOUR = 36e5, DAY = 864e5;
 const T = s => (s ? Date.parse(s) : NaN);
@@ -14,6 +16,8 @@ const json = (o, status = 200) => new Response(JSON.stringify(o), { status, head
 const TOKEN_RE = /^(Exponent|Expo)PushToken\[[\w-]{10,200}\]$/;
 
 export const KINDS = ['gate', 'delay', 'cancel', 'depart', 'land', 'boarding', 'connection'];
+// What friends following someone hear about (not gates, boarding or connections: those are for the traveller).
+const FRIEND_KINDS = ['delay', 'cancel', 'divert', 'depart', 'land'];
 const DEFAULTS = Object.fromEntries(KINDS.map(k => [k, true]));
 async function prefsOf(env, userId) {
   const row = await env.DB.prepare('SELECT data FROM fv_alert_prefs WHERE user_id = ?').bind(userId).first();
@@ -147,21 +151,30 @@ export async function runAlerts(env, now = Date.now()) {
   if (!tokens.length) return { users: 0 };
   const iso = ms => new Date(ms).toISOString();
   // Flights from 20 h ago (still in the air) to 48 h ahead (the next flight of a connection), of people with a phone.
-  const { results } = await env.DB.prepare(`SELECT flight_id, user_id, data FROM fv_flights WHERE user_id IN (SELECT DISTINCT user_id FROM fv_push_tokens)
+  // ...and of people whose friends follow them with alerts on and have a phone (friends.js friendWatchers).
+  const { results } = await env.DB.prepare(`SELECT flight_id, user_id, data FROM fv_flights WHERE (user_id IN (SELECT DISTINCT user_id FROM fv_push_tokens)
+      OR user_id IN (SELECT r.sharer_id FROM fv_friends r JOIN fv_push_tokens t ON t.user_id = r.viewer_id WHERE r.status = 'active' AND r.alerts = 1))
     AND dep_utc >= ? AND dep_utc <= ?`).bind(iso(now - 20 * HOUR).slice(0, 10), iso(now + 48 * HOUR)).all();
   const flights = results.map(r => ({ ...JSON.parse(r.data), id: r.flight_id, _user: r.user_id, _raw: r.data }))
     .filter(f => isFinite(depMs(f)) && depMs(f) > now - 20 * HOUR);
   const near = f => depMs(f) - now <= DAY && !(hasLanded(f) && now - arrMs(f) > 3 * HOUR);
 
-  // Refresh: one shared AeroDataBox answer per flight number and date, as old as the quota rules allow.
-  if (env.AERODATABOX_KEY) {
+  // Refresh: FlightStats first (each leg's page, shared by everyone on that leg), then one shared AeroDataBox answer per
+  // flight number and date, as old as the quota rules allow.
+  if (fsEnabled(env) || env.AERODATABOX_KEY) {
     const groups = new Map();
     for (const f of flights.filter(near)) { const ttl = refreshTtl(f, now); if (!ttl) continue; const k = `${f.number}|${f.date}`; const g = groups.get(k) || { ttl, list: [] }; g.ttl = Math.min(g.ttl, ttl); g.list.push(f); groups.set(k, g); }
     const order = [...groups].sort((x, y) => x[1].ttl - y[1].ttl).slice(0, MAX_FETCHES);
     await Promise.all(order.map(async ([k, g]) => {
-      const [number, date] = k.split('|');
+      const [number, date] = k.split('|'), left = [];
+      for (const f of g.list) {
+        let leg = null;
+        if (fsEnabled(env)) { try { leg = await flightstatsLeg(env, f, g.ttl); } catch (e) { if (!(e instanceof UpstreamError)) throw e; console.error(e.message); } }
+        if (leg && leg.from.iata === f.from?.iata) { if (leg.fs_id) f.fs_id = leg.fs_id; applyLeg(f, leg); } else left.push(f);
+      }
+      if (!left.length || !env.AERODATABOX_KEY) return;
       let legs; try { legs = await aerodataboxLookup(env, number, date, g.ttl); } catch (e) { if (!(e instanceof UpstreamError)) throw e; console.error(e.message); return; }
-      for (const f of g.list) { const leg = matchLeg(f, legs); if (leg) applyLeg(f, leg); }
+      for (const f of left) { const leg = matchLeg(f, legs); if (leg) applyLeg(f, leg); }
     }));
     const saves = [];
     for (const f of flights) {
@@ -191,6 +204,20 @@ export async function runAlerts(env, now = Date.now()) {
       const pref = { divert: 'cancel', belt: 'land' }[e.kind] || e.kind;
       if (prefs[pref] === false) continue;
       for (const t of to) messages.push({ to: t, title: e.title, body: e.body, sound: 'default', data: { flightId: e.f.id, kind: e.kind } });
+    }
+    // Friends who follow this person with alerts on hear the big moments too, as "Maya · UA 857" (no seat or booking).
+    const friendly = events.filter(e => FRIEND_KINDS.includes(e.kind));
+    if (!friendly.length) continue;
+    const watchers = (await friendWatchers(env, user)).filter(w => w.user_id !== user);
+    if (!watchers.length) continue;
+    const who = (await env.DB.prepare('SELECT name, email FROM fv_users WHERE user_id = ?').bind(user).first()) || {};
+    const name = who.name || (who.email || '').split('@')[0] || 'A friend';
+    for (const w of watchers) {
+      const wPrefs = await prefsOf(env, w.user_id), wTo = tokens.filter(t => t.user_id === w.user_id).map(t => t.token);
+      for (const e of friendly) {
+        if (wPrefs[{ divert: 'cancel', belt: 'land' }[e.kind] || e.kind] === false) continue;
+        for (const t of wTo) messages.push({ to: t, title: `${name} · ${e.title}`, body: e.body, sound: 'default', data: { friendFlightId: e.f.id, kind: e.kind } });
+      }
     }
   }
   if (messages.length) {

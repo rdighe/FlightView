@@ -20,7 +20,7 @@ export function tripbook(env, path, token) {
 export async function authenticate(req, env) {
   const [scheme, value] = (req.headers.get('Authorization') || '').split(/\s+/, 2);
   if (env.ALLOW_DEV_AUTH === 'true' && scheme === 'Dev' && /^[\w.@-]{1,64}$/.test(value || '')) {
-    return { id: devId(value), email: value.includes('@') ? value : `${value}@dev.test`, name: value.split('@')[0], token: null, dev: true };
+    return { id: devId(value), email: value.includes('@') ? value : `${value}@dev.test`, name: value.split('@')[0].replace(/^./, c => c.toUpperCase()), token: null, dev: true };
   }
   if (scheme !== 'Bearer' || !value || value.length > 4096) return null;
   const key = await sha256(value), hit = seen.get(key);

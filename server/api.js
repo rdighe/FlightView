@@ -20,8 +20,14 @@
 //   GET    /api/weather?lat=&lon=&at=     -> {weather}                       Open-Meteo, cached
 //   POST|DELETE /api/push-tokens {token}   -> {ok}                            alerts.js
 //   GET|PUT /api/alerts                    -> {prefs, devices}                alerts.js
+//   POST   /api/parse {text} | {pass}     -> {drafts, pnr, passenger}       a pasted confirmation or a Wallet pass.json
+//   GET    /api/inbox                     -> {address, items}              forwarded-email imports (inbox.js)
+//   *      /api/friends/...               friends' flights (friends.js)
 //   DELETE /api/me                        delete all of this user's FlightView data
 import { authenticate, tripbook } from './auth.js';
+import { bookingDrafts, parseBooking, parsePass } from './parse-booking.js';
+import { forgetFriends, handleFriends, rememberUser } from './friends.js';
+import { inboxItems } from './inbox.js';
 import { airportByIata, airportByIcao, aircraftName, callsignFor, distanceKm, localToUtc, parseFlightNumber, searchAirlines, searchAirports } from './data.js';
 import { blankFlight, durationMin, livePosition, lookupFlight, UpstreamError } from './lookup.js';
 import { inboundFor, refreshFlight, weatherAt } from './status.js';
@@ -100,6 +106,25 @@ async function saveFlight(env, me, f) {
   return f;
 }
 
+/** Add flights to an account, skipping ones it already has (same number and date, or same route and date for flights
+ *  without a number) and ones that don't validate. Returns {added, skipped, flights}. Also used by the email inbox. */
+export async function importFlights(env, me, list) {
+  const { results } = await env.DB.prepare('SELECT data FROM fv_flights WHERE user_id = ?').bind(me.id).all();
+  const keyOf = f => f.number ? `n|${f.number}|${f.date}` : `r|${f.from?.iata}|${f.to?.iata}|${f.date}`;
+  const have = new Set(results.map(r => keyOf(JSON.parse(r.data))));
+  const now = Date.now(), stmts = [], flights = [];
+  let skipped = 0;
+  for (const item of list) {
+    const r = item && typeof item === 'object' ? normalize({ source: 'import', ...item }) : { error: 'bad' };
+    if (r.error || have.has(keyOf(r.flight))) { skipped++; continue; }
+    have.add(keyOf(r.flight));
+    const f = { ...r.flight, id: rid(8), share_token: null, created: now, updated: now };
+    flights.push(f); stmts.push(insertStmt(env, me, f));
+  }
+  for (let i = 0; i < stmts.length; i += 100) await env.DB.batch(stmts.slice(i, i + 100));
+  return { added: stmts.length, skipped, flights };
+}
+
 /* ---------- TripBook import ---------- */
 
 const NUMBER_RE = /\b([A-Z][A-Z0-9]|[0-9][A-Z])\s?(\d{1,4})\b/g;
@@ -175,10 +200,12 @@ export async function handleApi(req, env, url) {
   catch (e) { console.error(e); return err(503, 'Sign-in is unavailable right now; try again in a moment'); }
   if (!me) return err(401, 'Please sign in');
   const body = async () => { try { return await req.json(); } catch { return {}; } };
+  try { await rememberUser(env, me); } catch (e) { console.error('fv_users', e.message); } // email -> account, for friends and the inbox
 
   try {
     if (path[0] === 'me' && M === 'DELETE') {
-      await env.DB.batch([...deleteAlertData(env, me.id), env.DB.prepare('DELETE FROM fv_shares WHERE user_id = ?').bind(me.id), env.DB.prepare('DELETE FROM fv_flights WHERE user_id = ?').bind(me.id)]);
+      await env.DB.batch([...deleteAlertData(env, me.id), env.DB.prepare('DELETE FROM fv_shares WHERE user_id = ?').bind(me.id), env.DB.prepare('DELETE FROM fv_flights WHERE user_id = ?').bind(me.id),
+        env.DB.prepare('DELETE FROM fv_inbox WHERE user_id = ?').bind(me.id), ...forgetFriends(env, me.id)]);
       return json({ ok: true });
     }
 
@@ -200,6 +227,16 @@ export async function handleApi(req, env, url) {
     }
 
     if (path[0] === 'push-tokens' || path[0] === 'alerts') return await alertsApi(req, env, me, path);
+
+    if (path[0] === 'parse' && M === 'POST') {
+      const raw = await req.text(); if (raw.length > 1e6) return err(413, 'That is too long; paste just the flight details');
+      let b; try { b = JSON.parse(raw); } catch { return err(400, 'Send {text} or {pass}'); }
+      const parsed = b.pass && typeof b.pass === 'object' ? parsePass(b.pass) : parseBooking(String(b.text || ''), { ref: Date.now() });
+      const drafts = parsed.segments.length ? await bookingDrafts(parsed, { lookup: (n, d) => lookupFlight(env, n, d) }) : [];
+      return json({ drafts, pnr: parsed.pnr, passenger: parsed.passenger });
+    }
+    if (path[0] === 'inbox' && M === 'GET') return json({ address: env.INBOX_ADDRESS || 'flights@foodscape.blog', items: await inboxItems(env, me.id) });
+    if (path[0] === 'friends') return handleFriends(req, env, url, me, path);
 
     if (path[0] === 'live' && path[1] && M === 'GET') {
       const f = await loadFlight(env, me, path[1]);
@@ -233,20 +270,8 @@ export async function handleApi(req, env, url) {
       let list; try { list = JSON.parse(raw).flights; } catch { return err(400, 'Send {flights: [...]}'); }
       if (!Array.isArray(list)) return err(400, 'Send {flights: [...]}');
       if (list.length > MAX_IMPORT) return err(400, `Import up to ${MAX_IMPORT} flights at a time`);
-      const { results } = await env.DB.prepare('SELECT data FROM fv_flights WHERE user_id = ?').bind(me.id).all();
-      // Duplicates: same number and date, or same route and date for flights without a number.
-      const keyOf = f => f.number ? `n|${f.number}|${f.date}` : `r|${f.from?.iata}|${f.to?.iata}|${f.date}`;
-      const have = new Set(results.map(r => keyOf(JSON.parse(r.data))));
-      const now = Date.now(), stmts = [];
-      let skipped = 0;
-      for (const item of list) {
-        const r = item && typeof item === 'object' ? normalize({ source: 'import', ...item }) : { error: 'bad' };
-        if (r.error || have.has(keyOf(r.flight))) { skipped++; continue; }
-        have.add(keyOf(r.flight));
-        stmts.push(insertStmt(env, me, { ...r.flight, id: rid(8), share_token: null, created: now, updated: now }));
-      }
-      for (let i = 0; i < stmts.length; i += 100) await env.DB.batch(stmts.slice(i, i + 100));
-      return json({ added: stmts.length, skipped });
+      const { added, skipped } = await importFlights(env, me, list);
+      return json({ added, skipped });
     }
 
     const f = await loadFlight(env, me, path[1]);

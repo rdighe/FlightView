@@ -3,8 +3,10 @@
 //   - stores each person's flights in D1 and looks flights up (api.js, lookup.js),
 //   - signs nobody in itself: it trusts TripBook sessions through the TRIPBOOK service binding (auth.js),
 //   - every 5 minutes (cron), refreshes flights that are about to leave or in the air and pushes alerts (alerts.js).
+//   - reads booking confirmations forwarded to flights@foodscape.blog (Email Routing -> the email handler, inbox.js).
 import { handleApi } from './api.js';
 import { runAlerts } from './alerts.js';
+import { handleEmail } from './inbox.js';
 
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', json: 'application/json',
   webmanifest: 'application/manifest+json', svg: 'image/svg+xml', png: 'image/png', ico: 'image/x-icon', woff2: 'font/woff2', txt: 'text/plain; charset=utf-8' };
@@ -54,5 +56,6 @@ export default {
   },
   async scheduled(event, env, ctx) {
     ctx.waitUntil(runAlerts(env).then(r => console.log('alerts', JSON.stringify(r))).catch(e => console.error('alerts', e)));
-  }
+  },
+  email: (message, env) => handleEmail(message, env)
 };
