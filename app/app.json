@@ -62,7 +62,13 @@
         "expo-channel-name": "production"
       },
       "checkAutomatically": "ON_LOAD",
-      "fallbackToCacheTimeout": 0
+      "fallbackToCacheTimeout": 0,
+      "url": "https://u.expo.dev/8c510902-1d21-40b1-a846-b5747ac50c63"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "8c510902-1d21-40b1-a846-b5747ac50c63"
+      }
     }
   }
 }

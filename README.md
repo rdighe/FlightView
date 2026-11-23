@@ -82,28 +82,34 @@ To serve the page from somewhere else on localhost, set `localStorage['fv:dev-ap
 **Publish to the iPhone app**
 ```sh
 npm run build                 # refresh app/web/bundle.js
-cd app && npx eas-cli update --channel production -m "what changed"   # over the air, once the first build exists
-npx eas-cli build -p ios --auto-submit                                # new binary to TestFlight
+cd app && npx eas-cli@latest update --channel production --platform ios --environment production -m "what changed"
+npx eas-cli@latest build -p ios --auto-submit                                # new binary to TestFlight
 ```
 
-## First iOS build (once, in your own terminal)
+## iOS release configuration
 
-The Expo project does not exist yet: `app/app.json` has no EAS `projectId` or `updates.url` (TripBook's were removed).
+The existing Expo project is `@foodscape/flightview`, project ID `8c510902-1d21-40b1-a846-b5747ac50c63`.
+`app/app.json` links that project and its update URL; production builds and updates use the `production` channel,
+with runtime version derived from the app version. Keep these values in source control so a fresh checkout can publish.
+
+The original iOS build (1.0, build 1) had native updates disabled. It needs a replacement binary to receive Analytics
+and enable subsequent over-the-air updates. Build and submit from `app/`:
 
 ```sh
-cd app
-npm install
-npx eas-cli@latest init       # creates @foodscape/flightview and writes extra.eas.projectId into app.json
-npx eas-cli@latest update:configure   # adds updates.url for over-the-air updates
-npx eas-cli@latest build -p ios --auto-submit
+npm ci
+npx eas-cli@latest build --platform ios --profile production --auto-submit
 ```
-Push alerts start working once `extra.eas.projectId` exists (the app skips push registration quietly until then); the
-iOS build needs the push notification capability, which the `expo-notifications` plugin adds.
 
-When prompted: sign in to Expo (`foodscape`) and your Apple ID, **reuse** the existing distribution certificate, let EAS
-create the provisioning profile and the App Store Connect app, and **reuse** the existing "[Expo] EAS Submit" API key.
-Sign in with Apple must be enabled for the new bundle ID (EAS offers to do it). The build lands in TestFlight in about
-20 minutes.
+For later JavaScript and bundled web changes compatible with the installed native runtime:
+
+```sh
+npm run build
+cd app
+npx eas-cli@latest update --channel production --platform ios --environment production -m "what changed"
+```
+
+New native dependencies or configuration changes require another iOS build. TestFlight/App Store delivery remains
+subject to Apple's processing and release workflow.
 
 ## Data and credits
 
