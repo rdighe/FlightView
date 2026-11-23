@@ -62,20 +62,25 @@ function adsbdbAirport(a) {
     lat: +(+a.latitude).toFixed(4), lon: +(+a.longitude).toFixed(4), tz: '' };
 }
 
-/** Route for a flight number from adsbdb: tries each ICAO callsign the airline might use, then the IATA number. */
+/** Routes for a flight number from adsbdb: asks for every ICAO callsign the airline might use and the IATA number at
+ *  once, and returns each distinct route (an airline's number can mean different routes under different callsigns), so
+ *  the person picks the right one. adsbdb knows routes, not schedules: times stay null for the person to fill in. */
 export async function adsbdbLookup(number, date) {
   const p = parseFlightNumber(number); if (!p) return [];
   const tries = [...new Set([...p.airlines.slice(0, 3).map(a => callsignFor(a.icao, p.digits, p.suffix)), p.number].filter(Boolean))];
-  for (const cs of tries) {
-    const route = await cached(`adsbdb:${cs}`, 6 * 3600, async () => (await getJson(`https://api.adsbdb.com/v0/callsign/${encodeURIComponent(cs)}`))?.response?.flightroute || null);
+  const routes = await Promise.all(tries.map(cs => cached(`adsbdb:${cs}`, 6 * 3600,
+    async () => (await getJson(`https://api.adsbdb.com/v0/callsign/${encodeURIComponent(cs)}`))?.response?.flightroute || null).catch(() => null)));
+  const seen = new Set(), out = [];
+  for (const route of routes) {
     if (!route) continue;
     const from = adsbdbAirport(route.origin), to = adsbdbAirport(route.destination);
     if (!from || !to) continue;
+    const k = `${from.icao || from.iata}-${to.icao || to.iata}`; if (seen.has(k)) continue; seen.add(k);
     const al = route.airline;
-    return [blankFlight({ number: p.number, date, from, to, source: 'adsbdb', distance_km: distanceKm(from, to),
-      airline: al ? { iata: str(al.iata) || p.iata, icao: str(al.icao), name: str(al.name) } : p.airlines[0] ? { iata: p.airlines[0].iata, icao: p.airlines[0].icao, name: p.airlines[0].name } : null })];
+    out.push(blankFlight({ number: p.number, date, from, to, source: 'adsbdb', distance_km: distanceKm(from, to),
+      airline: al ? { iata: str(al.iata) || p.iata, icao: str(al.icao), name: str(al.name) } : p.airlines[0] ? { iata: p.airlines[0].iata, icao: p.airlines[0].icao, name: p.airlines[0].name } : null }));
   }
-  return [];
+  return out;
 }
 
 /* ---------- AeroDataBox ---------- */
