@@ -22,6 +22,8 @@ same TripBook account signs you in to both. It runs as an iPhone app and as a we
 | `tools/build-data.mjs` | Downloads airports and airlines into `server/data/`. |
 | `tools/vendor/` | Leaflet 1.9 (BSD-2) and the fonts: Bricolage Grotesque, Figtree and Space Mono (SIL Open Font License, texts in `tools/vendor/fonts/OFL-*.txt`). |
 
+**foodscape.blog stays in sync automatically.** The foodscape.blog repo has a workflow (`.github/workflows/sync-flightview.yml`) that, every 15 minutes, downloads the files live on the Worker, commits them to `public/travel/flightview/` and deploys Firebase Hosting. So `npm run deploy:web` is the only step; foodscape.blog follows within about 15 minutes (run the workflow by hand for an immediate update). It needs a `FIREBASE_SERVICE_ACCOUNT` repository secret.
+
 **Where the web app lives.** It works out its folder from the page address (`<base>` is `/travel/flightview/` on
 foodscape.blog, `/` elsewhere) and its server from the origin: on the FlightView Worker and in the iOS app the API is
 the same origin; on foodscape.blog it calls the FlightView Worker directly (CORS allows foodscape.blog).
