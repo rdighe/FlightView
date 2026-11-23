@@ -93,10 +93,24 @@ export async function flightstatsLookup(env, number, date, maxAge = 600) {
   const [y, m, d] = date.split('-').map(Number);
   const day = t.otherDays.find(x => +x.year === y && x.date1 === `${String(d).padStart(2, '0')}-${MONTHS[m - 1]}`);
   const legs = (day?.flights || []).map(l => legFromDay(l, p, date)).filter(Boolean);
-  // The page's own full leg has UTC times and the aircraft; use it for its leg.
+  // The number page may contain only the day list, even when there is just one leg. Fetch each leg's own page
+  // during lookup: historical flights and flights far in the future won't get a live refresh after saving.
   const full = t.flight && legFromFull(t.flight, p);
-  if (full) { const i = legs.findIndex(l => l.fs_id === full.fs_id); if (i >= 0) legs[i] = { ...legs[i], ...pick(full) }; else if (!legs.length && full.date === date) legs.push(full); }
-  return legs.sort((a, b) => String(a.sched_dep).localeCompare(String(b.sched_dep)));
+  if (full?.date === date) { const i = legs.findIndex(l => l.fs_id === full.fs_id); if (i >= 0) legs[i] = { ...legs[i], ...pick(full) }; else if (!legs.length) legs.push(full); }
+  const detailed = await Promise.all(legs.map(async leg => {
+    if (!leg.fs_id || (full?.date === date && full.fs_id === leg.fs_id)) return leg;
+    try {
+      const page = await fsPage(env, pageUrl(p.iata, p.digits + (p.suffix || ''), date, leg.fs_id), maxAge);
+      const detail = page.flight && legFromFull(page.flight, p);
+      // A provider may return a default flight when an old/future id is unavailable. Never substitute that flight.
+      if (detail?.fs_id === leg.fs_id && detail.date === date && detail.from.iata === leg.from.iata) return { ...leg, ...pick(detail) };
+    } catch (e) {
+      if (!(e instanceof UpstreamError)) throw e;
+      console.error('FlightStats leg details failed', e.message);
+    }
+    return leg; // Keep the schedule usable when details aren't published or the provider refuses the request.
+  }));
+  return detailed.sort((a, b) => String(a.sched_dep).localeCompare(String(b.sched_dep)));
 }
 const pick = f => Object.fromEntries(Object.entries(f).filter(([, v]) => v != null && v !== ''));
 
