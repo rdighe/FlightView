@@ -1,0 +1,1064 @@
+/* FlightView app: the map, the flight panel (Upcoming, Past, Passport), flight detail, adding and importing flights,
+   the passport, settings, live status and the shared-flight page. Shell helpers come from shell.js. */
+
+/* ================= geometry ================= */
+const RAD = Math.PI / 180, EARTH_KM = 6371, AROUND_KM = 40075, MOON_KM = 384400;
+const okPt = a => a && isFinite(a.lat) && isFinite(a.lon);
+function gcKm(a, b) {
+  const x = Math.sin((b.lat - a.lat) * RAD / 2) ** 2 + Math.cos(a.lat * RAD) * Math.cos(b.lat * RAD) * Math.sin((b.lon - a.lon) * RAD / 2) ** 2;
+  return 2 * EARTH_KM * Math.asin(Math.min(1, Math.sqrt(x)));
+}
+function gcAt(a, b, f) {
+  const p1 = a.lat * RAD, l1 = a.lon * RAD, p2 = b.lat * RAD, l2 = b.lon * RAD;
+  const d = gcKm(a, b) / EARTH_KM; if (d < 1e-9) return [a.lat, a.lon];
+  const A = Math.sin((1 - f) * d) / Math.sin(d), B = Math.sin(f * d) / Math.sin(d);
+  const x = A * Math.cos(p1) * Math.cos(l1) + B * Math.cos(p2) * Math.cos(l2), y = A * Math.cos(p1) * Math.sin(l1) + B * Math.cos(p2) * Math.sin(l2), z = A * Math.sin(p1) + B * Math.sin(p2);
+  return [Math.atan2(z, Math.hypot(x, y)) / RAD, Math.atan2(y, x) / RAD];
+}
+/* The great-circle arc as [lat, lon] points with continuous longitudes (they may run past ±180 across the antimeridian). */
+const ARCS = new Map();
+function arc(a, b) {
+  const key = `${a.lat},${a.lon},${b.lat},${b.lon}`; if (ARCS.has(key)) return ARCS.get(key);
+  const n = Math.max(12, Math.min(160, Math.round(gcKm(a, b) / 90))), pts = [];
+  for (let i = 0; i <= n; i++) { const p = gcAt(a, b, i / n); if (pts.length) { const pl = pts[pts.length - 1][1]; while (p[1] - pl > 180) p[1] -= 360; while (p[1] - pl < -180) p[1] += 360; } pts.push(p); }
+  ARCS.set(key, pts); return pts;
+}
+const bearing = (p, q) => { const y = Math.sin((q[1] - p[1]) * RAD) * Math.cos(q[0] * RAD), x = Math.cos(p[0] * RAD) * Math.sin(q[0] * RAD) - Math.sin(p[0] * RAD) * Math.cos(q[0] * RAD) * Math.cos((q[1] - p[1]) * RAD); return (Math.atan2(y, x) / RAD + 360) % 360; };
+
+/* ================= time ================= */
+const DEVICE_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const T = s => (s ? Date.parse(s) : NaN);
+const fin = (...v) => v.find(x => isFinite(x));
+const MIN = 6e4, HOUR = 36e5, DAY = 864e5;
+const now = () => Date.now();
+function tzOffset(ts, tz) {
+  try {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(ts).map(x => [x.type, x.value]));
+    return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute, +p.second) - Math.floor(ts / 1000) * 1000;
+  } catch { return 0; }
+}
+/* Local wall time at an airport ("2026-12-03", "19:40") to a UTC timestamp. */
+function zoned(date, time, tz) {
+  const [y, m, d] = date.split('-').map(Number), [h, mi] = (time || '12:00').split(':').map(Number);
+  const guess = Date.UTC(y, m - 1, d, h, mi);
+  let t = guess - tzOffset(guess, tz || 'UTC'); const o2 = tzOffset(t, tz || 'UTC'); if (guess - o2 !== t) t = guess - o2;
+  return t;
+}
+const iso = ms => (isFinite(ms) ? new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z') : null);
+const localParts = (ms, tz) => { const d = new Date(ms + tzOffset(ms, tz || 'UTC')); return { date: d.toISOString().slice(0, 10), time: d.toISOString().slice(11, 16) }; };
+function fmtTime(ms, tz) {
+  if (!isFinite(ms)) return '--:--';
+  const o = { timeZone: tz || undefined, hour: PREF.clock === '12' ? 'numeric' : '2-digit', minute: '2-digit', hourCycle: PREF.clock === '12' ? 'h12' : 'h23' };
+  try { return new Intl.DateTimeFormat('en-US', o).format(ms).replace(/\s?([AP])M$/, (_, a) => a.toLowerCase() + 'm'); } catch { return '--:--'; }
+}
+const fmtDate = (ms, tz, o = { weekday: 'short', day: 'numeric', month: 'short' }) => { try { return new Intl.DateTimeFormat('en-GB', { timeZone: tz || undefined, ...o }).format(ms); } catch { return ''; } };
+const tzName = (ms, tz) => { try { return new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'short' }).formatToParts(ms).find(p => p.type === 'timeZoneName')?.value || ''; } catch { return ''; } };
+const otherTz = (ms, tz) => tz && tz !== DEVICE_TZ && tzOffset(ms, tz) !== tzOffset(ms, DEVICE_TZ);
+function dur(min, short) {
+  if (!isFinite(min)) return '';
+  min = Math.round(Math.abs(min)); const d = Math.floor(min / 1440), h = Math.floor((min % 1440) / 60), m = min % 60;
+  if (d >= 2 && !short) return `${d} days`;
+  if (d) return `${d} d ${h} h`;
+  return h ? (m ? `${h} h ${m} min` : `${h} h`) : `${m} min`;
+}
+const nf = new Intl.NumberFormat('en-US');
+const fmtNum = n => nf.format(Math.round(n || 0));
+const kmOrMi = km => (PREF.units === 'mi' ? km * 0.621371 : km);
+const unit = () => PREF.units;
+const fmtDist = km => (isFinite(km) && km > 0 ? `${fmtNum(kmOrMi(km))} ${unit()}` : '');
+
+/* ================= flights ================= */
+let FLIGHTS = [], CONFIG = LSJ.get('fv:c:config', { liveStatus: false }), LIVE = {}, SHARED = null;
+const airlineName = f => f.airline?.name || '';
+const codeOf = a => a?.iata || a?.icao || '???';
+const cityOf = a => a?.city || a?.name || '';
+const prettyNo = n => String(n || '').replace(/^([A-Z0-9]{2})(\d)/, '$1 $2');
+const distOf = f => f.distance_km || (okPt(f.from) && okPt(f.to) ? gcKm(f.from, f.to) : 0);
+const blockMin = f => (isFinite(T(f.sched_arr) - T(f.sched_dep)) ? (T(f.sched_arr) - T(f.sched_dep)) / MIN : f.duration_min || (distOf(f) ? distOf(f) / 800 * 60 + 30 : NaN));
+const schedDep = f => fin(T(f.sched_dep), f.date ? zoned(f.date, '12:00', f.from?.tz) : NaN);
+const depT = f => fin(T(f.act_dep), T(f.est_dep), schedDep(f));
+const schedArr = f => fin(T(f.sched_arr), schedDep(f) + (blockMin(f) || 0) * MIN);
+const arrT = f => fin(T(f.act_arr), T(f.est_arr), isFinite(T(f.est_dep)) || isFinite(T(f.act_dep)) ? depT(f) + (blockMin(f) || 0) * MIN : NaN, schedArr(f));
+const cancelled = f => f.status === 'cancelled';
+const boardT = f => depT(f) - 40 * MIN;
+function phase(f, t = now()) {
+  if (cancelled(f)) return 'cancelled';
+  if (/^(landed|arrived)$/.test(f.status) || isFinite(T(f.act_arr))) return 'landed';
+  if (/^(departed|en-route)$/.test(f.status) && t < arrT(f) + 3 * HOUR) return 'air';
+  if (t < boardT(f)) return 'before';
+  if (t < depT(f)) return 'boarding';
+  if (t < arrT(f)) return 'air';
+  return 'landed';
+}
+const isUpcoming = (f, t = now()) => !cancelled(f) ? arrT(f) + HOUR > t : depT(f) > t;
+const flown = f => !cancelled(f) && depT(f) <= now();
+const sortFlights = () => FLIGHTS.sort((a, b) => depT(a) - depT(b));
+const depDelay = f => (isFinite(T(f.sched_dep)) ? (fin(T(f.act_dep), T(f.est_dep)) - T(f.sched_dep)) / MIN : NaN);
+const arrDelay = f => (isFinite(T(f.sched_arr)) ? (fin(T(f.act_arr), T(f.est_arr)) - T(f.sched_arr)) / MIN : NaN);
+
+/* Status pill: always words, the colour only repeats them. */
+function status(f) {
+  const ph = phase(f), dd = depDelay(f), ad = arrDelay(f);
+  if (f.status === 'cancelled') return { k: 'bad', t: 'Cancelled' };
+  if (f.status === 'diverted') return { k: 'bad', t: 'Diverted' };
+  if (ph === 'landed') return isFinite(ad) && ad >= 15 ? { k: 'late', t: `Landed ${dur(ad)} late` } : { k: 'done', t: 'Landed' };
+  if (ph === 'air') return { k: 'air', t: 'In the air' };
+  if (isFinite(dd) && dd >= 15) return { k: 'late', t: `Delayed ${dur(dd)}` };
+  if (ph === 'boarding') return { k: 'ok', t: 'Boarding' };
+  if (isFinite(T(f.est_dep)) || f.status === 'scheduled' && CONFIG.liveStatus && depT(f) - now() < DAY) return { k: 'ok', t: 'On time' };
+  return { k: 'sched', t: 'Scheduled' };
+}
+const pill = f => { const s = status(f); return `<span class="pill ${s.k}"><i aria-hidden="true"></i>${esc(s.t)}</span>`; };
+
+/* The live line: "Departs in 3 h 20 min", "Boarding at 14:05", "In the air · lands in 2 h 11 min", "Landed 12 min early". */
+function countdown(f, t = now()) {
+  const ph = phase(f, t), tz = f.from?.tz;
+  if (ph === 'cancelled') return { main: 'Cancelled', sub: '' };
+  if (ph === 'before') {
+    const d = depT(f) - t;
+    if (d > 2 * DAY) return { main: `Departs in ${Math.round(d / DAY)} days`, sub: `${fmtDate(depT(f), tz, { weekday: 'long' })} at ${fmtTime(depT(f), tz)}` };
+    if (d > 20 * HOUR) return { main: `Departs tomorrow at ${fmtTime(depT(f), tz)}`, sub: `Boarding at ${fmtTime(boardT(f), tz)}` };
+    return { main: `Departs in ${dur(d / MIN)}`, sub: `Boarding at ${fmtTime(boardT(f), tz)}` };
+  }
+  if (ph === 'boarding') return { main: `Boarding · departs in ${dur(Math.max(1, (depT(f) - t) / MIN))}`, sub: f.dep_gate ? `Gate ${f.dep_gate}` : `Departs at ${fmtTime(depT(f), tz)}` };
+  if (ph === 'air') { const l = arrT(f) - t; return { main: l > 0 ? `In the air · lands in ${dur(l / MIN)}` : 'In the air · landing', sub: `Lands at ${fmtTime(arrT(f), f.to?.tz)} local` }; }
+  const ad = arrDelay(f), ago = t - arrT(f);
+  const main = isFinite(ad) ? (Math.abs(ad) < 5 ? 'Landed on time' : ad < 0 ? `Landed ${dur(-ad)} early` : `Landed ${dur(ad)} late`) : `Landed ${ago < DAY ? dur(ago / MIN) + ' ago' : fmtDate(arrT(f), f.to?.tz, { day: 'numeric', month: 'short', year: 'numeric' })}`;
+  return { main, sub: f.baggage ? `Bags on belt ${f.baggage}` : '' };
+}
+
+/* On the pass the pill already says "In the air" or "Boarding". */
+const shortCd = s => s.replace(/^In the air · l/, 'L').replace(/^Boarding · d/, 'D');
+
+/* ================= state & boot ================= */
+let TAB = LS.get('fv:tab') || 'up', DETAIL = null, MAP_READY = false;
+const desktop = () => matchMedia('(min-width: 900px)').matches;
+const cache = () => LSJ.set('fv:c:flights', FLIGHTS);
+
+async function startApp() {
+  const app = $('#app'); app.hidden = false;
+  const me = session();
+  $('#meBtn').innerHTML = `<span class="av">${esc(initials(me.name || me.email))}</span>`;
+  FLIGHTS = LSJ.get('fv:c:flights', null) || []; sortFlights();
+  const firstLoad = !LS.get('fv:c:flights');
+  initMap(); initPanel();
+  if (firstLoad) $('#panelBody').innerHTML = '<div class="loading" aria-live="polite"><span></span>Loading your flights…</div>';
+  else render();
+  apiFetch('/api/config').then(c => { CONFIG = c; LSJ.set('fv:c:config', c); }).catch(() => {});
+  await loadFlights(true);
+  const id = new URLSearchParams(location.search).get('flight'); if (id && FLIGHTS.some(f => f.id === id)) openDetail(id, { replace: true });
+  setInterval(tick, 30000); document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && tick(true));
+  tick(true);
+}
+async function loadFlights(fit) {
+  try { FLIGHTS = (await apiFetch('/api/flights')).flights || []; sortFlights(); cache(); }
+  catch (e) { if (!LS.get('fv:c:flights')) FLIGHTS = []; toast(e.message); }
+  render(); if (fit) fitView(); sendReminders();
+}
+function render() { drawMap(); if (DETAIL) renderDetail(); else renderTab(); }
+
+/* ================= map ================= */
+let map, tiles, arcLayer, apLayer, liveLayer;
+const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+/* Basemap: OpenStreetMap's standard tiles, as in TripBook (the site's origin goes as the referrer; no bulk downloads),
+   quietened with a CSS filter on the tile pane. CARTO's keyless no-label tiles named in the spec now carry an
+   "API key required" watermark. */
+const tileUrl = () => 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const TILE_CREDIT = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+function initMap() {
+  if (map) return;
+  if (typeof L === 'undefined') { $('#map').innerHTML = '<p class="map-off">The map needs one online visit first.</p>'; return; }
+  map = L.map('map', { zoomControl: false, worldCopyJump: false, minZoom: desktop() ? 2.25 : 2, zoomSnap: 0.25, maxBounds: [[-85, -540], [85, 540]], maxBoundsViscosity: 0.6, attributionControl: true });
+  map.attributionControl.setPrefix(false);
+  // Tiles are cached on the device so the map still draws offline.
+  const Cached = L.TileLayer.extend({ createTile(coords, done) {
+    const img = document.createElement('img'); img.alt = ''; img.setAttribute('role', 'presentation'); const url = this.getTileUrl(coords);
+    (async () => { try { const c = await caches.open('fv-tiles'); let r = await c.match(url);
+        if (!r) { r = await fetch(url, { referrerPolicy: 'strict-origin-when-cross-origin' }); if (r.ok) c.put(url, r.clone()); }
+        img.src = URL.createObjectURL(await r.blob()); img.onload = () => { URL.revokeObjectURL(img.src); done(null, img); }; }
+      catch { img.onload = () => done(null, img); img.onerror = e => done(e, img); img.src = url; } })();
+    return img; } });
+  tiles = new Cached(tileUrl(), { maxZoom: 12, attribution: TILE_CREDIT }).addTo(map);
+  apLayer = L.layerGroup().addTo(map); arcLayer = L.layerGroup().addTo(map); liveLayer = L.layerGroup().addTo(map);
+  map.setView([28, 10], 2);
+  map.on('click', () => { if (DETAIL && !SHARED) closeDetail(); });
+  MAP_READY = true;
+  window.onThemeChange = () => { tiles?.setUrl(tileUrl()); drawMap(); };
+}
+const SHIFTS = [0, -360, 360];
+function line(pts, opt) { SHIFTS.forEach(s => L.polyline(s ? pts.map(p => [p[0], p[1] + s]) : pts, opt).addTo(arcLayer)); }
+/* Where a flight in the air is: its live position when there is one, else estimated from the clock along the arc. */
+function planeAt(f) {
+  const live = LIVE[f.id];
+  const pts = arc(f.from, f.to);
+  if (live && isFinite(live.lat)) {
+    let lon = live.lon; const ref = pts[Math.round(pts.length / 2)][1]; while (lon - ref > 180) lon -= 360; while (lon - ref < -180) lon += 360;
+    return { lat: live.lat, lon, hdg: isFinite(live.track) ? live.track : null, live: true };
+  }
+  const fr = Math.max(0, Math.min(1, (now() - depT(f)) / (arrT(f) - depT(f) || 1)));
+  const p = gcAt(f.from, f.to, fr), q = gcAt(f.from, f.to, Math.min(1, fr + 0.01));
+  const ref = pts[Math.round(fr * (pts.length - 1))][1]; let lon = p[1]; while (lon - ref > 180) lon -= 360; while (lon - ref < -180) lon += 360;
+  return { lat: p[0], lon, hdg: bearing(p, q), fr };
+}
+function drawMap() {
+  if (!map) return;
+  arcLayer.clearLayers(); apLayer.clearLayers(); liveLayer.clearLayers();
+  const accent = cssVar('--accent'), ink = cssVar('--ink'), ground = cssVar('--ground');
+  const list = SHARED ? FLIGHTS : FLIGHTS.filter(f => okPt(f.from) && okPt(f.to));
+  const sel = DETAIL && list.find(f => f.id === DETAIL);
+  const focusUp = !sel && TAB === 'up', focusPast = !sel && TAB === 'past';
+  const visits = new Map(), upAp = new Set(), nextUp = list.find(f => isUpcoming(f) && !cancelled(f));
+  // Past first, so upcoming arcs sit on top.
+  const order = [...list].sort((a, b) => (isUpcoming(a) - isUpcoming(b)) || depT(a) - depT(b));
+  for (const f of order) {
+    if (!okPt(f.from) || !okPt(f.to)) continue;
+    const pts = arc(f.from, f.to), ph = phase(f), up = isUpcoming(f) && !cancelled(f), mine = sel && sel.id === f.id;
+    for (const a of [f.from, f.to]) { const k = codeOf(a); const v = visits.get(k) || { a, n: 0 }; v.n++; visits.set(k, v); if ((!sel && f === nextUp) || mine) upAp.add(k); }
+    if (cancelled(f) && !mine) continue;
+    const dim = sel ? !mine : (focusPast && up) || (focusUp && !up && TAB === 'up' && false);
+    const click = { interactive: true, bubblingMouseEvents: false };
+    const hit = () => L.polyline(pts, { weight: 16, opacity: 0, ...click }).on('click', () => openDetail(f.id)).addTo(arcLayer);
+    if (ph === 'air' && !dim) {
+      const pos = planeAt(f), fr = pos.fr ?? Math.max(0, Math.min(1, (now() - depT(f)) / (arrT(f) - depT(f) || 1))), cut = Math.max(1, Math.round(fr * (pts.length - 1)));
+      line(pts.slice(0, cut + 1), { color: accent, weight: mine ? 3.5 : 2.5, opacity: 1, lineCap: 'round', interactive: false });
+      line(pts.slice(cut), { color: accent, weight: mine ? 4 : 3.2, opacity: .95, dashArray: '0.1 9', lineCap: 'round', interactive: false });
+      const m = L.marker([pos.lat, pos.lon], { icon: L.divIcon({ className: '', html: `<div class="plane${pos.live ? ' live' : ''}" style="--hdg:${(pos.hdg ?? bearing(pts[0], pts[pts.length - 1])).toFixed(0)}deg">${ic('jet')}</div>`, iconSize: [34, 34], iconAnchor: [17, 17] }), zIndexOffset: 1000, keyboard: false, title: `${prettyNo(f.number) || 'Flight'} ${codeOf(f.from)} to ${codeOf(f.to)}` });
+      m.on('click', () => openDetail(f.id)); m.addTo(liveLayer);
+    } else if (up) {
+      line(pts, { color: accent, weight: mine ? 4.2 : 3.4, opacity: dim ? .25 : 1, dashArray: '0.1 9', lineCap: 'round', interactive: false });
+    } else {
+      line(pts, { color: mine ? accent : ink, weight: mine ? 3 : 1.25, opacity: mine ? 1 : dim ? .12 : focusPast ? .55 : .32, lineCap: 'round', interactive: false });
+    }
+    if (!SHARED) hit();
+  }
+  for (const [k, v] of visits) {
+    const r = 3 + Math.min(6, Math.sqrt(v.n) * 1.3), hot = upAp.has(k);
+    SHIFTS.forEach(s => L.circleMarker([v.a.lat, v.a.lon + s], { radius: r, color: hot ? accent : ink, weight: hot ? 2 : 1.4, fillColor: ground, fillOpacity: 1, opacity: hot ? 1 : .6, interactive: false }).addTo(apLayer));
+    if (hot) L.marker([v.a.lat, v.a.lon], { icon: L.divIcon({ className: '', html: `<span class="ap-label">${esc(k)}</span>`, iconSize: [0, 0], iconAnchor: [0, 0] }), interactive: false, keyboard: false }).addTo(apLayer);
+  }
+}
+/* Fit the map to what the panel is about, leaving room for the panel. */
+function fitView(animate = true) {
+  if (!map) return;
+  const sel = DETAIL && FLIGHTS.find(f => f.id === DETAIL);
+  let fl = sel ? [sel] : TAB === 'up' ? FLIGHTS.filter(f => isUpcoming(f) && !cancelled(f)) : TAB === 'past' ? FLIGHTS.filter(f => !isUpcoming(f)) : FLIGHTS;
+  if (!fl.length) fl = FLIGHTS;
+  const pts = fl.filter(f => okPt(f.from) && okPt(f.to)).flatMap(f => arc(f.from, f.to));
+  map.invalidateSize();
+  const pad = desktop() ? { paddingTopLeft: [$('#panel').getBoundingClientRect().right + 40, 90], paddingBottomRight: [80, 50] }
+    : { paddingTopLeft: [28, 80 + safeTop()], paddingBottomRight: [28, panelShown() + 28] };
+  if (!pts.length) return map.setView([28, 10], desktop() ? 2.5 : 2, { animate });
+  const b = L.latLngBounds(pts);
+  map.flyToBounds(b, { ...pad, maxZoom: sel ? 7 : 6, duration: animate ? .7 : 0, animate });
+}
+const safeTop = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sat')) || 0;
+
+/* ================= panel (bottom sheet on phones, left panel on desktop) ================= */
+const DETENTS = ['peek', 'half', 'full'];
+let detent = 'half';
+const panelHeights = () => { const H = innerHeight - safeTop(); return { peek: Math.min(196, H * .32), half: Math.round(H * .5), full: H - 66 }; };
+const panelShown = () => (desktop() ? 0 : $('#panel').getBoundingClientRect().height);
+function setDetent(d, anim = true) {
+  detent = d; const p = $('#panel'); p.dataset.detent = d;
+  if (desktop()) { p.style.height = ''; return; }
+  p.classList.toggle('anim', anim); p.style.height = panelHeights()[d] + 'px';
+  $('#app').style.setProperty('--panel-h', panelHeights()[d] + 'px');
+}
+function initPanel() {
+  const p = $('#panel'), head = $('#panelHead');
+  setDetent(desktop() ? 'full' : 'half', false);
+  addEventListener('resize', () => { setDetent(detent, false); });
+  $('#seg').onclick = e => { const b = e.target.closest('[data-tab]'); if (b) setTab(b.dataset.tab); };
+  $('#seg').onkeydown = e => { if (!/Arrow(Left|Right)/.test(e.key)) return; const tabs = ['up', 'past', 'passport'], i = (tabs.indexOf(TAB) + (e.key === 'ArrowRight' ? 1 : 2)) % 3; setTab(tabs[i]); $(`#seg [data-tab="${tabs[i]}"]`).focus(); };
+  $('#grab').onclick = () => { if (grab.moved) return; setDetent(detent === 'peek' ? 'half' : detent === 'half' ? 'full' : 'peek'); };
+  $('#grab').onkeydown = e => { const i = DETENTS.indexOf(detent); if (e.key === 'ArrowUp' && i < 2) { e.preventDefault(); setDetent(DETENTS[i + 1]); } if (e.key === 'ArrowDown' && i > 0) { e.preventDefault(); setDetent(DETENTS[i - 1]); } };
+  // Drag the panel by its head between peek, half and full.
+  const grab = { y: 0, h: 0, on: false, moved: false, t: 0, vy: 0 };
+  head.addEventListener('pointerdown', e => { if (desktop() || e.button) return; grab.on = true; grab.moved = false; grab.y = e.clientY; grab.h = p.getBoundingClientRect().height; grab.t = e.timeStamp; grab.vy = 0; });
+  addEventListener('pointermove', e => {
+    if (!grab.on) return; const dy = e.clientY - grab.y;
+    if (!grab.moved && Math.abs(dy) < 6) return;
+    if (!grab.moved) { grab.moved = true; head.setPointerCapture?.(e.pointerId); p.classList.remove('anim'); }
+    const hs = panelHeights(); p.style.height = Math.max(hs.peek - 40, Math.min(hs.full, grab.h - dy)) + 'px';
+    grab.vy = dy / Math.max(1, e.timeStamp - grab.t);
+  });
+  addEventListener('pointerup', () => {
+    if (!grab.on) return; grab.on = false; if (!grab.moved) return;
+    const h = p.getBoundingClientRect().height, hs = panelHeights();
+    let best = DETENTS.reduce((a, d) => (Math.abs(hs[d] - h) < Math.abs(hs[a] - h) ? d : a), 'half');
+    if (Math.abs(grab.vy) > .6) { const i = DETENTS.indexOf(best); best = DETENTS[Math.max(0, Math.min(2, i + (grab.vy < 0 ? 1 : -1)))]; }
+    setDetent(best); setTimeout(() => { grab.moved = false; }, 50);
+  });
+  $('#panelBody').addEventListener('click', onPanelClick);
+  $('#addBtn').onclick = () => addFlightSheet();
+  $('#meBtn').onclick = settingsSheet;
+  $('#fitBtn').onclick = () => { if (DETAIL) closeDetail(); else fitView(); };
+  addEventListener('popstate', () => { const id = new URLSearchParams(location.search).get('flight'); if (id && FLIGHTS.some(f => f.id === id)) openDetail(id, { fromPop: true }); else if (DETAIL) closeDetail({ fromPop: true }); });
+  syncSeg();
+}
+function syncSeg() {
+  const tabs = ['up', 'past', 'passport'];
+  $$('#seg [data-tab]').forEach(b => { const on = b.dataset.tab === TAB; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; });
+  $('#seg').style.setProperty('--i', tabs.indexOf(TAB));
+}
+function setTab(t) {
+  if (t === TAB && !DETAIL) { if (t === 'passport') openPassport(); return; }
+  TAB = t; LS.set('fv:tab', t); DETAIL = null; syncSeg(); $('#panel').classList.remove('detail');
+  if (history.state?.flight) history.replaceState(null, '', BASE + location.search.replace(/[?&]flight=[^&]*/, '').replace(/^&/, '?'));
+  render(); fitView(); $('#panelBody').scrollTop = 0;
+}
+function onPanelClick(e) {
+  const o = e.target.closest('[data-open]'); if (o) return openDetail(o.dataset.open);
+  const a = e.target.closest('[data-act]'); if (!a) return;
+  const act = a.dataset.act, f = FLIGHTS.find(x => x.id === DETAIL);
+  ({ add: () => addFlightSheet(), csv: () => importCSV(), tripbook: () => importTripBook(), passport: () => openPassport(),
+    back: () => closeDetail(), refresh: () => refreshFlight(f, true), share: () => shareFlight(f), ics: () => exportICS(f),
+    edit: () => flightForm(f), del: () => deleteFlight(f), unshare: () => unshareFlight(f) })[act]?.();
+}
+
+/* ---------- boarding passes ---------- */
+function routeBits(f) {
+  const d = depT(f), a = arrT(f), plus = Math.round((Date.parse(localParts(a, f.to?.tz).date) - Date.parse(localParts(d, f.from?.tz).date)) / DAY);
+  return { d, a, plus };
+}
+const plusDays = n => (n ? `<sup>${n > 0 ? '+' : '−'}${Math.abs(n)}</sup>` : '');
+function heroPass(f) {
+  const { d, a, plus } = routeBits(f), cd = countdown(f), mins = blockMin(f);
+  const tzD = otherTz(d, f.from?.tz) ? tzName(d, f.from.tz) : '', tzA = otherTz(a, f.to?.tz) ? tzName(a, f.to.tz) : '';
+  const field = (k, v) => `<div class="pf"><small>${k}</small><b>${esc(v || '—')}</b></div>`;
+  const label = `${prettyNo(f.number) || 'Flight'}, ${cityOf(f.from)} to ${cityOf(f.to)}, ${fmtDate(d, f.from?.tz)}. ${cd.main}`;
+  return `<div class="pass-shadow"><button class="pass hero ${phase(f)}" data-open="${esc(f.id)}" aria-label="${esc(label)}">
+    <div class="pass-main">
+      <div class="pass-top"><span class="pass-no">${esc(prettyNo(f.number) || 'FLIGHT')}</span><span class="pass-al">${esc(airlineName(f))}</span><span class="pass-date">${esc(fmtDate(d, f.from?.tz, { day: '2-digit', month: 'short' }).toUpperCase())}</span></div>
+      <div class="pass-route">
+        <div class="ap"><b>${esc(codeOf(f.from))}</b><span>${esc(cityOf(f.from))}</span></div>
+        <div class="path" aria-hidden="true"><i></i>${ic('jet')}<i></i><small>${esc(dur(mins, true))}</small></div>
+        <div class="ap r"><b>${esc(codeOf(f.to))}</b><span>${esc(cityOf(f.to))}</span></div>
+      </div>
+      <div class="pass-times">
+        <div><b>${fmtTime(d, f.from?.tz)}</b><span>${esc(fmtDate(d, f.from?.tz))}${tzD ? ' · ' + esc(tzD) : ''}</span></div>
+        <div class="r"><b>${fmtTime(a, f.to?.tz)}${plusDays(plus)}</b><span>${esc(fmtDate(a, f.to?.tz))}${tzA ? ' · ' + esc(tzA) : ''}</span></div>
+      </div>
+    </div>
+    <div class="pass-stub">
+      <div class="pass-live"><span class="cd" data-cd="${esc(f.id)}" data-short>${esc(shortCd(cd.main))}</span>${pill(f)}</div>
+      <div class="pass-fields">${field('Seat', f.seat)}${field('Gate', f.dep_gate)}${field('Boards', phase(f) === 'before' || phase(f) === 'boarding' ? fmtTime(boardT(f), f.from?.tz) : '')}${field('Term', f.dep_terminal)}</div>
+    </div>
+  </button></div>`;
+}
+function stub(f, past) {
+  const { d, a, plus } = routeBits(f), tz = f.from?.tz;
+  const label = `${prettyNo(f.number) || 'Flight'}, ${cityOf(f.from)} to ${cityOf(f.to)}, ${fmtDate(d, tz, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}`;
+  const s = status(f), note = past ? (cancelled(f) ? 'Cancelled' : '') : (s.k === 'late' || s.k === 'bad' || s.k === 'air' ? s.t : '');
+  return `<button class="stub ${cancelled(f) ? 'cx' : ''}" data-open="${esc(f.id)}" aria-label="${esc(label)}">
+    <div class="stub-main">
+      <div class="stub-route"><b>${esc(codeOf(f.from))}</b><i aria-hidden="true"></i><b>${esc(codeOf(f.to))}</b></div>
+      <div class="stub-meta"><span class="mono">${esc(prettyNo(f.number) || '—')}</span>${note ? `<span class="pill ${s.k} sm"><i aria-hidden="true"></i>${esc(note)}</span>` : `<span>${fmtTime(d, tz)} – ${fmtTime(a, f.to?.tz)}${plusDays(plus)}</span>`}</div>
+      <div class="stub-cities">${esc(cityOf(f.from))} to ${esc(cityOf(f.to))}</div>
+    </div>
+    <div class="stub-tab" aria-hidden="true"><small>${esc(fmtDate(d, tz, { month: 'short' }).toUpperCase())}</small><b>${esc(fmtDate(d, tz, { day: '2-digit' }))}</b><small>${esc(past ? fmtDate(d, tz, { year: 'numeric' }) : fmtDate(d, tz, { weekday: 'short' }).toUpperCase())}</small></div>
+  </button>`;
+}
+function emptyState(kind) {
+  if (kind === 'up') return `<div class="empty"><div class="empty-pass" aria-hidden="true"><span>— — —</span><i></i><span>— — —</span></div>
+      <h3>No flights coming up</h3><p>Add a flight by its number and date. FlightView finds the route and keeps the times, gate and status up to date.</p>
+      <button class="btn black wide" data-act="add">${ic('plus')}Add a flight</button>
+      <div class="empty-links"><button class="link" data-act="tripbook">Import from TripBook</button><span aria-hidden="true">·</span><button class="link" data-act="csv">Import a CSV</button></div></div>`;
+  return `<div class="empty"><h3>No past flights yet</h3><p>Flights move here once they land. Add the ones you've already flown, or import a Flighty export, to build your passport.</p>
+      <button class="btn black wide" data-act="add">${ic('plus')}Add a past flight</button>
+      <div class="empty-links"><button class="link" data-act="csv">Import a CSV</button></div></div>`;
+}
+function renderTab() {
+  const body = $('#panelBody'); $('#panel').classList.remove('detail');
+  const t = now();
+  if (TAB === 'up') {
+    const up = FLIGHTS.filter(f => isUpcoming(f, t));
+    if (!up.length) { body.innerHTML = emptyState('up'); return; }
+    const [next, ...rest] = up; let html = heroPass(next), month = '';
+    for (const f of rest) {
+      const m = fmtDate(depT(f), f.from?.tz, { month: 'long', year: 'numeric' });
+      if (m !== month) { html += `${month ? '</div>' : ''}<h3 class="group">${esc(m)}</h3><div class="stubs">`; month = m; }
+      html += stub(f);
+    }
+    if (month) html += '</div>';
+    body.innerHTML = html + `<p class="panel-foot">${up.length} upcoming ${up.length === 1 ? 'flight' : 'flights'}</p>`;
+  } else if (TAB === 'past') {
+    const past = FLIGHTS.filter(f => !isUpcoming(f, t)).reverse();
+    if (!past.length) { body.innerHTML = emptyState('past'); return; }
+    const years = new Map(); for (const f of past) { const y = localParts(depT(f), f.from?.tz).date.slice(0, 4); if (!years.has(y)) years.set(y, []); years.get(y).push(f); }
+    body.innerHTML = [...years].map(([y, fl]) => { const ok = fl.filter(f => !cancelled(f)), km = ok.reduce((s, f) => s + distOf(f), 0);
+      return `<section class="year"><h3 class="group"><span>${y}</span><small>${ok.length} ${ok.length === 1 ? 'flight' : 'flights'} · ${fmtDist(km) || '0 ' + unit()}</small></h3><div class="stubs">${fl.map(f => stub(f, true)).join('')}</div></section>`; }).join('');
+  } else body.innerHTML = passportPreview();
+}
+
+/* ================= flight detail ================= */
+function openDetail(id, { replace, fromPop } = {}) {
+  DETAIL = id; $('#panel').classList.add('detail');
+  if (!fromPop && !SHARED) { const u = BASE + '?flight=' + encodeURIComponent(id); replace || history.state?.flight ? history.replaceState({ flight: id }, '', u) : history.pushState({ flight: id }, '', u); }
+  if (!desktop() && detent === 'peek') setDetent('half');
+  renderDetail(); drawMap(); fitView(); $('#panelBody').scrollTop = 0;
+  const f = FLIGHTS.find(x => x.id === id);
+  if (f && !SHARED && active(f) && now() - (LAST_REFRESH[id] || 0) > 60000) refreshFlight(f);
+  setTimeout(() => $('#panelBody .detail-back')?.focus({ preventScroll: true }), 50);
+}
+function closeDetail({ fromPop } = {}) {
+  DETAIL = null; $('#panel').classList.remove('detail');
+  if (!fromPop && history.state?.flight) history.back();
+  renderTab(); drawMap(); fitView();
+}
+function timeBlock(f, side) {
+  const dep = side === 'dep', ap = dep ? f.from : f.to, tz = ap?.tz;
+  const sched = T(dep ? f.sched_dep : f.sched_arr), est = T(dep ? f.est_dep : f.est_arr), act = T(dep ? f.act_dep : f.act_arr);
+  const best = dep ? depT(f) : arrT(f), shown = fin(act, est, best);
+  const delay = isFinite(sched) && (isFinite(act) || isFinite(est)) ? Math.round((fin(act, est) - sched) / MIN) : NaN;
+  const kind = isFinite(act) ? (dep ? 'Departed' : 'Arrived') : isFinite(est) ? 'Estimated' : isFinite(sched) ? 'Scheduled' : 'Estimated';
+  const dl = isFinite(delay) && Math.abs(delay) >= 5 ? `<span class="delay ${delay > 0 ? 'late' : 'early'}">${delay > 0 ? '+' : '−'}${dur(Math.abs(delay))}</span>` : isFinite(delay) ? '<span class="delay ok">On time</span>' : '';
+  const tzl = otherTz(shown, tz) ? tzName(shown, tz) : '';
+  const cell = (k, v) => `<div class="tf"><small>${k}</small><b>${esc(v || '—')}</b></div>`;
+  return `<section class="tblock" aria-label="${dep ? 'Departure' : 'Arrival'}">
+    <div class="tb-head">${ic(dep ? 'takeoff' : 'landing', 'sm')}<span class="mono-cap">${dep ? 'Departure' : 'Arrival'}</span><span class="tb-ap">${esc(codeOf(ap))}</span></div>
+    <div class="tb-name">${esc(ap?.name || cityOf(ap))}</div>
+    <div class="tb-time"><b>${fmtTime(shown, tz)}</b>${dl}</div>
+    <div class="tb-sub">${esc(kind)} · ${esc(fmtDate(shown, tz))}${tzl ? ' · ' + esc(tzl) : ''}${isFinite(sched) && (isFinite(act) || isFinite(est)) && Math.abs(fin(act, est) - sched) >= 60000 ? ` · <s>${fmtTime(sched, tz)}</s>` : ''}</div>
+    <div class="tb-cells">${cell('Term', dep ? f.dep_terminal : f.arr_terminal)}${cell('Gate', dep ? f.dep_gate : f.arr_gate)}${dep ? cell('Boards', fmtTime(boardT(f), tz)) : cell('Belt', f.baggage)}</div>
+  </section>`;
+}
+function progress(f) {
+  const ph = phase(f), fr = ph === 'air' ? Math.max(0, Math.min(1, (now() - depT(f)) / (arrT(f) - depT(f) || 1))) : ph === 'landed' ? 1 : 0;
+  const left = ph === 'air' ? `${fmtDist(distOf(f) * fr)} flown` : ph === 'landed' ? 'Arrived' : `${dur((depT(f) - now()) / MIN)} to go`;
+  const right = ph === 'air' ? `${fmtDist(distOf(f) * (1 - fr))} to go` : fmtDist(distOf(f));
+  return `<div class="prog ${ph}" role="img" aria-label="${esc(`${Math.round(fr * 100)}% of the route flown`)}"><div class="prog-track"><span style="width:${(fr * 100).toFixed(1)}%"></span><i style="left:clamp(11px, ${(fr * 100).toFixed(1)}%, calc(100% - 11px))">${ic('jet')}</i></div>
+    <div class="prog-legend"><span>${esc(codeOf(f.from))}</span><small>${esc(ph === 'cancelled' ? 'Cancelled' : left)}</small><small>${esc(ph === 'cancelled' ? '' : right)}</small><span>${esc(codeOf(f.to))}</span></div></div>`;
+}
+function tzNote(f) {
+  const d = depT(f), a = arrT(f); if (!f.from?.tz || !f.to?.tz) return '';
+  const diff = (tzOffset(a, f.to.tz) - tzOffset(d, f.from.tz)) / HOUR, out = [];
+  if (Math.abs(diff) >= 0.5) out.push(`Time zone change ${diff > 0 ? '+' : '−'}${Math.abs(diff) % 1 ? Math.abs(diff).toFixed(1) : Math.abs(diff)} h`);
+  const home = SHARED ? '' : (otherTz(a, f.to.tz) ? `, ${fmtTime(a, DEVICE_TZ)} at home` : '');
+  out.push(`${phase(f) === 'landed' ? 'Arrived' : "You'll arrive"} at ${fmtTime(a, f.to.tz)} local${home}`);
+  return out.join(' · ');
+}
+function redEye(f) {
+  const d = depT(f), a = arrT(f); if (!f.from?.tz || !f.to?.tz || !isFinite(d) || !isFinite(a)) return '';
+  const dh = +localParts(d, f.from.tz).time.slice(0, 2), ah = +localParts(a, f.to.tz).time.slice(0, 2), mins = (a - d) / MIN;
+  if ((dh >= 20 || dh < 3) && ah >= 4 && ah < 11 && mins >= 180) return 'Red-eye: you fly overnight and land in the morning';
+  if (mins >= 300 && (dh >= 18 || ah < 7)) return 'Overnight flight: much of it is in the dark';
+  return '';
+}
+const isRedEye = f => /^Red-eye/.test(redEye(f));
+function detailHTML(f, ro) {
+  const fact = (k, v, sub) => (v ? `<div class="fact"><small>${k}</small><b>${esc(v)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</div>` : '');
+  const cabin = { economy: 'Economy', premium: 'Premium economy', business: 'Business', first: 'First' }[f.cabin] || '';
+  const reason = { leisure: 'Leisure', business: 'Business', other: 'Other' }[f.reason] || '';
+  const re = redEye(f), tzn = tzNote(f), cd = countdown(f);
+  const act = (a, i, l) => `<button class="act" data-act="${a}">${ic(i)}<span>${l}</span></button>`;
+  return `<div class="detail-head">
+      ${ro ? `<span class="shared-by">${SHARED?.by ? `Shared by ${esc(SHARED.by)}` : 'Shared flight'}</span>` : `<button class="round sm detail-back" data-act="back" aria-label="Back to flights">${ic('chev-l')}</button>`}
+      <span class="grow"></span>${pill(f)}
+    </div>
+    <h2 class="route-big"><span>${esc(codeOf(f.from))}</span><svg class="ic arrow" aria-hidden="true"><use href="#i-mark"/></svg><span>${esc(codeOf(f.to))}</span><span class="sr"> ${esc(cityOf(f.from))} to ${esc(cityOf(f.to))}</span></h2>
+    <p class="route-sub"><b class="mono">${esc(prettyNo(f.number) || 'Flight')}</b>${airlineName(f) ? ` · ${esc(airlineName(f))}` : ''} · ${esc(fmtDate(depT(f), f.from?.tz, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}</p>
+    <div class="live-line"><b data-cd="${esc(f.id)}">${esc(cd.main)}</b>${cd.sub ? `<span>${esc(cd.sub)}</span>` : ''}</div>
+    ${progress(f)}
+    <div class="tblocks">${timeBlock(f, 'dep')}${timeBlock(f, 'arr')}</div>
+    ${tzn || re ? `<div class="notes-line">${tzn ? `<p>${ic('tz', 'sm')}${esc(tzn)}</p>` : ''}${re ? `<p>${ic('moon', 'sm')}${esc(re)}</p>` : ''}</div>` : ''}
+    <div class="facts">
+      ${fact('Duration', dur(blockMin(f), true))}${fact('Distance', fmtDist(distOf(f)))}
+      ${fact('Aircraft', f.aircraft?.name || f.aircraft?.code, f.aircraft?.reg ? `Registration ${f.aircraft.reg}` : '')}
+      ${ro ? '' : fact('Seat', f.seat, cabin)}${ro ? '' : !f.seat ? fact('Cabin', cabin) : ''}
+      ${fact('Reason', ro ? '' : reason)}${ro ? '' : fact('Confirmation', f.confirmation)}
+    </div>
+    ${!ro && f.notes ? `<div class="note-box"><small class="mono-cap">Notes</small><p>${esc(f.notes)}</p></div>` : ''}
+    ${!CONFIG.liveStatus && !ro ? '<p class="quiet">Gates and delays need a flight-data key.</p>' : ''}
+    ${ro ? `<p class="quiet">Times are local to each airport. <a href="${esc(BASE)}">Track your own flights with FlightView</a></p>` : `<div class="acts">
+      ${act('refresh', 'refresh', 'Refresh')}${act('share', f.share_token ? 'link' : 'share', f.share_token ? 'Shared' : 'Share')}${act('ics', 'calendar', 'Calendar')}${act('edit', 'pencil', 'Edit')}${act('del', 'trash', 'Delete')}
+    </div>${f.share_token ? '<p class="quiet center">Anyone with the link can see this flight, without your seat, confirmation or notes. <button class="link" data-act="unshare">Stop sharing</button></p>' : ''}`}`;
+}
+function renderDetail() {
+  const f = FLIGHTS.find(x => x.id === DETAIL); if (!f) { DETAIL = null; return renderTab(); }
+  $('#panelBody').innerHTML = `<article class="detail" aria-label="Flight details">${detailHTML(f, !!SHARED)}</article>`;
+}
+
+/* ---------- actions ---------- */
+const LAST_REFRESH = {}, LAST_LIVE = {};
+const active = f => !cancelled(f) && depT(f) - DAY < now() && now() < arrT(f) + HOUR;
+async function refreshFlight(f, manual) {
+  if (!f) return; LAST_REFRESH[f.id] = now();
+  const btn = manual && $('[data-act="refresh"]'); btn?.classList.add('spin');
+  try {
+    const { flight } = await apiFetch(`/api/flights/${f.id}/refresh`, { method: 'POST' });
+    noticeChanges(f, flight); replaceFlight(flight);
+    if (manual) toast(CONFIG.liveStatus ? 'Status updated' : 'Status updated from the clock');
+  } catch (e) { if (manual) toast(e.message); }
+  finally { btn?.classList.remove('spin'); }
+}
+function noticeChanges(a, b) {
+  if (!a || !b) return;
+  if (a.dep_gate && b.dep_gate && a.dep_gate !== b.dep_gate) toast(`${prettyNo(b.number)}: gate changed to ${b.dep_gate}`);
+  else if ((depDelay(b) || 0) - (depDelay(a) || 0) >= 15) toast(`${prettyNo(b.number)}: delayed ${dur(depDelay(b))}`);
+}
+function replaceFlight(fl) { const i = FLIGHTS.findIndex(x => x.id === fl.id); if (i >= 0) FLIGHTS[i] = fl; else FLIGHTS.push(fl); sortFlights(); cache(); render(); sendReminders(); }
+async function shareFlight(f) {
+  try {
+    const { url } = await apiFetch(`/api/flights/${f.id}/share`, { method: 'POST' });
+    const tok = new URL(url).searchParams.get('share'); if (tok && !f.share_token) { f.share_token = tok; cache(); renderDetail(); }
+    shareLink(`${prettyNo(f.number)} ${codeOf(f.from)} → ${codeOf(f.to)}`, `Follow my flight ${prettyNo(f.number) || ''} from ${cityOf(f.from)} to ${cityOf(f.to)} on FlightView`, url);
+  } catch (e) { toast(e.message); }
+}
+async function unshareFlight(f) {
+  try { await apiFetch(`/api/flights/${f.id}/share`, { method: 'DELETE' }); f.share_token = null; cache(); renderDetail(); toast('The link no longer works'); } catch (e) { toast(e.message); }
+}
+async function deleteFlight(f) {
+  if (!(await confirmSheet('Delete this flight?', `${prettyNo(f.number) || 'This flight'} from ${cityOf(f.from)} to ${cityOf(f.to)} will be removed from your flights and your passport.`))) return;
+  try { await apiFetch('/api/flights/' + f.id, { method: 'DELETE' }); FLIGHTS = FLIGHTS.filter(x => x.id !== f.id); cache(); closeDetail(); toast('Flight deleted'); sendReminders(); } catch (e) { toast(e.message); }
+}
+function exportICS(f) {
+  const x = s => String(s ?? '').replace(/[,;\\]/g, '\\$&').replace(/\n/g, '\\n'), st = ms => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const desc = [airlineName(f) && `${airlineName(f)} ${prettyNo(f.number)}`, f.dep_terminal && `Terminal ${f.dep_terminal}`, f.dep_gate && `Gate ${f.dep_gate}`, f.seat && `Seat ${f.seat}`, f.confirmation && `Confirmation ${f.confirmation}`, `Departs ${fmtTime(depT(f), f.from?.tz)} local, arrives ${fmtTime(arrT(f), f.to?.tz)} local`].filter(Boolean).join('\n');
+  const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//FlightView//EN', 'CALSCALE:GREGORIAN', 'BEGIN:VEVENT', `UID:${f.id}@flightview`, `DTSTAMP:${st(now())}`, `DTSTART:${st(depT(f))}`, `DTEND:${st(arrT(f))}`,
+    `SUMMARY:${x(`${prettyNo(f.number) ? prettyNo(f.number) + ' ' : 'Flight '}${codeOf(f.from)} → ${codeOf(f.to)}`)}`, `LOCATION:${x(f.from?.name || cityOf(f.from))}`, `DESCRIPTION:${x(desc)}`,
+    'BEGIN:VALARM', 'TRIGGER:-PT3H', 'ACTION:DISPLAY', `DESCRIPTION:${x(`${prettyNo(f.number)} departs in 3 hours`)}`, 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+  saveFile(`${(f.number || 'flight').toLowerCase()}-${f.date}.ics`, 'text/calendar', ics);
+  toast(NATIVE ? 'Choose Calendar to add it' : 'Calendar file downloaded');
+}
+
+/* ================= live status ================= */
+async function tick(force) {
+  if (document.visibilityState !== 'visible') return;
+  $$('[data-cd]').forEach(el => { const f = FLIGHTS.find(x => x.id === el.dataset.cd); if (f) el.textContent = el.hasAttribute('data-short') ? shortCd(countdown(f).main) : countdown(f).main; });
+  if (SHARED) return liveShared();
+  let redraw = false;
+  for (const f of FLIGHTS.filter(active)) {
+    if (now() - (LAST_REFRESH[f.id] || 0) >= 120000) refreshFlight(f);
+    const ph = phase(f);
+    if ((ph === 'air' || (ph === 'boarding')) && now() - (LAST_LIVE[f.id] || 0) >= 29000) {
+      LAST_LIVE[f.id] = now();
+      apiFetch(`/api/live/${f.id}`).then(r => { if (r.position) { LIVE[f.id] = r.position; drawMap(); } }).catch(() => {});
+    }
+    if (ph === 'air') redraw = true;
+  }
+  if (redraw && !force) { drawMap(); if (DETAIL) { const f = FLIGHTS.find(x => x.id === DETAIL); const p = $('.prog'); if (f && p) p.outerHTML = progress(f); } }
+}
+function sendReminders() {
+  if (!NATIVE) return;
+  const soon = FLIGHTS.filter(f => !cancelled(f) && depT(f) > now() - HOUR && depT(f) < now() + 60 * DAY).slice(0, 25);
+  postNative({ type: 'reminders', flights: soon.map(f => ({ id: f.id, number: prettyNo(f.number), from: codeOf(f.from), to: codeOf(f.to), fromCity: cityOf(f.from), toCity: cityOf(f.to),
+    dep: depT(f), sched_dep: T(f.sched_dep) || null, board: boardT(f), boardLocal: fmtTime(boardT(f), f.from?.tz), depLocal: fmtTime(depT(f), f.from?.tz), gate: f.dep_gate || '', terminal: f.dep_terminal || '', status: f.status || '' })) });
+}
+
+/* ================= add / edit ================= */
+const cabins = [['economy', 'Economy'], ['premium', 'Premium'], ['business', 'Business'], ['first', 'First']];
+const reasons = [['leisure', 'Leisure'], ['business', 'Business'], ['other', 'Other']];
+const chips = (name, opts, cur) => `<div class="chips" role="radiogroup">${opts.map(([v, l]) => `<label class="chip"><input type="radio" name="${name}" value="${v}" ${cur === v ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div>`;
+const todayAt = tz => localParts(now(), tz || DEVICE_TZ).date;
+function extrasHTML(f = {}) {
+  return `<div class="form-grid"><label class="form-row"><span>Seat</span><input class="field mono" name="seat" maxlength="5" placeholder="42A" value="${esc(f.seat || '')}" autocapitalize="characters"></label>
+    <label class="form-row"><span>Confirmation</span><input class="field mono" name="confirmation" maxlength="12" placeholder="ABC123" value="${esc(f.confirmation || '')}" autocapitalize="characters"></label></div>
+    <div class="form-row"><span>Cabin</span>${chips('cabin', cabins, f.cabin || '')}</div>
+    <div class="form-row"><span>Reason</span>${chips('reason', reasons, f.reason || '')}</div>
+    <label class="form-row"><span>Notes</span><textarea class="field" name="notes" maxlength="1000" placeholder="Lounge, meal, who you're flying with">${esc(f.notes || '')}</textarea></label>`;
+}
+const readExtras = fd => ({ seat: (fd.get('seat') || '').trim().toUpperCase(), confirmation: (fd.get('confirmation') || '').trim().toUpperCase(), cabin: fd.get('cabin') || '', reason: fd.get('reason') || '', notes: (fd.get('notes') || '').trim() });
+/* Arrival on the right day: the first arrival after departure, nearest the estimate. */
+function arrivalFrom(depMs, arrTime, tz, estMs) {
+  const base = localParts(depMs, tz).date; let best = NaN;
+  for (let k = -1; k <= 2; k++) { const dd = new Date(Date.parse(base) + k * DAY).toISOString().slice(0, 10), t = zoned(dd, arrTime, tz); if (t > depMs && t - depMs < 30 * HOUR && (!isFinite(best) || Math.abs(t - estMs) < Math.abs(best - estMs))) best = t; }
+  return best;
+}
+function estArr(depMs, from, to) { return depMs + ((okPt(from) && okPt(to) ? gcKm(from, to) : 800) / 800 * 60 + 30) * MIN; }
+
+function addFlightSheet() {
+  const s = openSheet({ title: 'Add a flight', left: 'Cancel', body: '', mount: api => findStep(api) });
+  return s;
+}
+function findStep(api, prev = {}) {
+  api.title('Add a flight'); api.right('');
+  api.set(`<form class="find" id="findForm">
+      <div class="find-row"><label class="form-row grow"><span>Flight number</span><input class="field mono big" name="number" placeholder="BA283" autocomplete="off" autocapitalize="characters" spellcheck="false" required pattern="\\s*[A-Za-z0-9]{2}\\s?\\d{1,4}[A-Za-z]?\\s*" value="${esc(prev.number || '')}" autofocus></label>
+      <label class="form-row"><span>Date</span><input class="field" type="date" name="date" required value="${esc(prev.date || todayAt())}"></label></div>
+      <button class="btn black wide" type="submit">${ic('search')}Find flight</button>
+      <p class="form-msg" role="alert" id="findMsg"></p>
+    </form>
+    <button class="row-link" data-manual>${ic('pencil')}<span><b>No flight number?</b><small>Enter the airports and times yourself</small></span>${ic('chev-r', 'sm')}</button>
+    <div class="sheet-sep"><span>Bring your history</span></div>
+    <button class="row-link" data-csv>${ic('upload')}<span><b>Import a CSV</b><small>A Flighty export, or Date, Flight, From, To</small></span>${ic('chev-r', 'sm')}</button>
+    <button class="row-link" data-tb>${ic('globe')}<span><b>Import from TripBook</b><small>Flights in your TripBook trips</small></span>${ic('chev-r', 'sm')}</button>`);
+  const form = api.el.querySelector('#findForm');
+  form.querySelector('[name=number]').addEventListener('input', e => { const v = e.target.value.toUpperCase().replace(/\s+/g, ''); if (v !== e.target.value) e.target.value = v; });
+  form.onsubmit = async e => {
+    e.preventDefault(); const fd = new FormData(form), number = fd.get('number').trim().toUpperCase().replace(/\s+/g, ''), date = fd.get('date');
+    const btn = form.querySelector('[type=submit]'), msg = api.el.querySelector('#findMsg'); btn.disabled = true; btn.innerHTML = `<span class="spinner"></span>Looking up ${esc(number)}…`; msg.textContent = '';
+    try {
+      const r = await apiFetch(`/api/lookup?number=${encodeURIComponent(number)}&date=${encodeURIComponent(date)}`);
+      const c = (r.candidates || []).map(x => ({ ...x, number: x.number || number, date: x.date || date, source: x.source || r.source }));
+      if (!c.length) throw new Error('');
+      if (c.length === 1) detailsStep(api, c[0], { number, date }); else pickStep(api, c, { number, date });
+    } catch (err) {
+      msg.innerHTML = `${esc(err.status === 404 || !err.message ? `No route found for ${number}. Check the number, or enter it by hand.` : err.message)} <button class="link" data-manual-from>Enter by hand</button>`;
+      btn.disabled = false; btn.innerHTML = `${ic('search')}Find flight`;
+      msg.querySelector('[data-manual-from]').onclick = () => manualStep(api, { number, date });
+    }
+  };
+  api.el.querySelector('[data-manual]').onclick = () => { const fd = new FormData(form); manualStep(api, { number: fd.get('number').trim().toUpperCase(), date: fd.get('date') }); };
+  api.el.querySelector('[data-csv]').onclick = () => { api.close(); importCSV(); };
+  api.el.querySelector('[data-tb]').onclick = () => { api.close(); importTripBook(); };
+}
+function pickStep(api, cands, prev) {
+  api.title('Choose your flight');
+  api.set(`<p class="sheet-text">${cands.length} flights match ${esc(prev.number)} on ${esc(fmtDate(Date.parse(prev.date + 'T12:00:00Z'), 'UTC', { weekday: 'long', day: 'numeric', month: 'long' }))}.</p>
+    <div class="stubs">${cands.map((c, i) => `<button class="stub" data-i="${i}"><div class="stub-main"><div class="stub-route"><b>${esc(codeOf(c.from))}</b><i aria-hidden="true"></i><b>${esc(codeOf(c.to))}</b></div>
+      <div class="stub-meta"><span class="mono">${esc(prettyNo(c.number))}</span><span>${c.sched_dep ? `${fmtTime(T(c.sched_dep), c.from?.tz)} – ${fmtTime(T(c.sched_arr), c.to?.tz)}` : 'Time to confirm'}</span></div><div class="stub-cities">${esc(cityOf(c.from))} to ${esc(cityOf(c.to))}</div></div>
+      <div class="stub-tab" aria-hidden="true">${ic('chev-r')}</div></button>`).join('')}</div>
+    <button class="btn wide" data-back style="margin-top:14px">Search again</button>`);
+  api.el.querySelector('.stubs').onclick = e => { const b = e.target.closest('[data-i]'); if (b) detailsStep(api, cands[+b.dataset.i], prev); };
+  api.el.querySelector('[data-back]').onclick = () => findStep(api, prev);
+}
+function routeCard(c) {
+  return `<div class="mini-pass" aria-label="${esc(`${prettyNo(c.number)} ${cityOf(c.from)} to ${cityOf(c.to)}`)}"><div class="mp-main"><div class="mp-route"><b>${esc(codeOf(c.from))}</b>${ic('jet')}<b>${esc(codeOf(c.to))}</b></div>
+    <div class="mp-sub">${esc(cityOf(c.from))} to ${esc(cityOf(c.to))}</div></div><div class="mp-stub"><b>${esc(prettyNo(c.number) || '—')}</b><small>${esc(c.airline?.name || '')}</small>${distOf(c) ? `<small>${esc(fmtDist(distOf(c)))}</small>` : ''}</div></div>`;
+}
+function detailsStep(api, c, prev) {
+  api.title(prettyNo(c.number) || 'Your flight'); api.right('Save');
+  const needTime = !c.sched_dep;
+  const depL = c.sched_dep ? localParts(T(c.sched_dep), c.from?.tz) : { date: c.date || prev.date, time: '' };
+  api.set(`<form id="detForm">${routeCard(c)}
+    ${needTime ? `<p class="sheet-text">Found the route. Add the departure time from your booking; the arrival is estimated and you can change it.</p>
+      <div class="form-grid"><label class="form-row"><span>Departs (${esc(codeOf(c.from))} time)</span><input class="field mono" type="time" name="dep" required></label>
+      <label class="form-row"><span>Arrives (${esc(codeOf(c.to))} time)</span><input class="field mono" type="time" name="arr" required></label></div>`
+      : `<div class="times-ok"><div><small class="mono-cap">Departs</small><b class="mono">${fmtTime(T(c.sched_dep), c.from?.tz)}</b><span>${esc(fmtDate(T(c.sched_dep), c.from?.tz))}</span></div>${ic('arrow-r')}<div><small class="mono-cap">Arrives</small><b class="mono">${fmtTime(T(c.sched_arr), c.to?.tz)}</b><span>${esc(fmtDate(T(c.sched_arr), c.to?.tz))}</span></div></div>`}
+    ${extrasHTML()}<p class="form-msg" role="alert"></p><button hidden></button></form>`);
+  const form = api.el.querySelector('form'), dep = form.querySelector('[name=dep]'), arr = form.querySelector('[name=arr]');
+  let arrTouched = false;
+  dep?.addEventListener('input', () => { if (arrTouched || !dep.value) return; const d = zoned(depL.date, dep.value, c.from?.tz); arr.value = localParts(estArr(d, c.from, c.to), c.to?.tz).time; });
+  arr?.addEventListener('input', () => { arrTouched = true; });
+  const save = async () => {
+    if (!form.reportValidity()) return;
+    const fd = new FormData(form); const body = { ...c, ...readExtras(fd) }; delete body.id;
+    if (needTime) {
+      const d = zoned(depL.date, fd.get('dep'), c.from?.tz), a = arrivalFrom(d, fd.get('arr'), c.to?.tz, estArr(d, c.from, c.to));
+      if (!isFinite(a)) { form.querySelector('.form-msg').textContent = 'The arrival has to be after the departure.'; return; }
+      Object.assign(body, { sched_dep: iso(d), sched_arr: iso(a), duration_min: Math.round((a - d) / MIN) });
+    }
+    body.date = depL.date; body.status = body.status || 'scheduled';
+    await saveNew(api, body);
+  };
+  form.onsubmit = e => { e.preventDefault(); save(); };
+  api.el.querySelector('.sheet-top .r').onclick = e => { e.stopPropagation(); save(); };
+  setTimeout(() => (dep || form.querySelector('[name=seat]'))?.focus(), 80);
+}
+async function saveNew(api, body) {
+  const btn = api.el.querySelector('[data-sheet-right]'); if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+  try { const { flight } = await apiFetch('/api/flights', { method: 'POST', body: JSON.stringify(body) }); api.close(); replaceFlight(flight); TAB = isUpcoming(flight) ? 'up' : 'past'; syncSeg(); openDetail(flight.id); toast('Flight added'); }
+  catch (e) { toast(e.message); if (btn) { btn.disabled = false; btn.textContent = 'Save'; } }
+}
+/* Airport search: type a code, a city or a name. */
+function airportField(form, name, label, initial) {
+  const wrap = form.querySelector(`[data-ap="${name}"]`); let value = initial || null, items = [], hl = -1, timer, seq = 0;
+  const draw = () => {
+    wrap.innerHTML = value ? `<span class="form-label">${label}</span><button type="button" class="ap-chosen" aria-label="${esc(`${label}: ${value.name}. Change`)}"><b class="mono">${esc(codeOf(value))}</b><span>${esc(value.name || '')}<small>${esc([value.city, value.country].filter(Boolean).join(', '))}</small></span>${ic('x', 'sm')}</button>`
+      : `<label class="form-label" for="ap-${name}">${label}</label><div class="search">${ic('search', 'sm')}<input class="field" id="ap-${name}" placeholder="Code, city or airport" autocomplete="off" role="combobox" aria-expanded="${items.length > 0}" aria-controls="apl-${name}"></div>
+        <div class="results" id="apl-${name}" role="listbox" ${items.length ? '' : 'hidden'}>${items.map((a, i) => `<button type="button" role="option" class="result ${i === hl ? 'hl' : ''}" data-i="${i}"><b class="mono">${esc(codeOf(a))}</b><span>${esc(a.name)}<small>${esc([a.city, a.country].filter(Boolean).join(', '))}</small></span></button>`).join('')}</div>`;
+    if (value) wrap.querySelector('.ap-chosen').onclick = () => { value = null; items = []; draw(); wrap.querySelector('input').focus(); };
+    else {
+      const input = wrap.querySelector('input'); input.value = wrap.dataset.q || '';
+      input.oninput = () => { wrap.dataset.q = input.value; clearTimeout(timer); const q = input.value.trim(); if (q.length < 2) { items = []; return redrawList(); } timer = setTimeout(async () => { const my = ++seq; try { const r = await apiFetch('/api/airports?q=' + encodeURIComponent(q)); if (my !== seq) return; items = (Array.isArray(r) ? r : r.airports || []).slice(0, 8); hl = items.length ? 0 : -1; redrawList(); } catch {} }, 180); };
+      input.onkeydown = e => { if (e.key === 'ArrowDown') { e.preventDefault(); hl = Math.min(items.length - 1, hl + 1); redrawList(); } else if (e.key === 'ArrowUp') { e.preventDefault(); hl = Math.max(0, hl - 1); redrawList(); } else if (e.key === 'Enter' && items.length) { e.preventDefault(); pick(items[Math.max(0, hl)]); } else if (e.key === 'Escape' && items.length) { e.stopPropagation(); items = []; redrawList(); } };
+      wrap.querySelector('.results').onmousedown = e => { const b = e.target.closest('[data-i]'); if (b) { e.preventDefault(); pick(items[+b.dataset.i]); } };
+    }
+  };
+  const redrawList = () => { const r = wrap.querySelector('.results'); if (!r) return; r.hidden = !items.length; wrap.querySelector('input').setAttribute('aria-expanded', items.length > 0); r.innerHTML = items.map((a, i) => `<button type="button" role="option" class="result ${i === hl ? 'hl' : ''}" data-i="${i}"><b class="mono">${esc(codeOf(a))}</b><span>${esc(a.name)}<small>${esc([a.city, a.country].filter(Boolean).join(', '))}</small></span></button>`).join(''); };
+  const pick = a => { value = a; items = []; wrap.dataset.q = ''; draw(); form.dispatchEvent(new Event('airport')); setTimeout(() => wrap.querySelector('.ap-chosen')?.focus(), 0); };
+  draw();
+  return { get: () => value };
+}
+function manualStep(api, prev = {}, edit = null) { flightForm(edit, api, prev); }
+/* Manual entry and editing share one form. */
+function flightForm(f, api0, prev = {}) {
+  const api = api0 || openSheet({ title: 'Edit flight', left: 'Cancel', right: 'Save', body: '' });
+  api.title(f ? 'Edit flight' : 'Enter a flight'); api.right('Save');
+  const dl = f ? localParts(depT(f), f.from?.tz) : { date: prev.date || todayAt(), time: '' }, al = f ? localParts(arrT(f), f.to?.tz) : { time: '' };
+  const tw = f && (isFinite(T(f.act_dep)) || isFinite(T(f.est_dep))) ? '<p class="quiet">You are changing the scheduled times. Live times from the airline still show when known.</p>' : '';
+  api.set(`<form id="manForm">
+    <div class="ap-pair"><div class="ap-field" data-ap="from"></div><div class="ap-field" data-ap="to"></div></div>
+    <div class="form-grid three"><label class="form-row"><span>Date</span><input class="field" type="date" name="date" required value="${esc(f ? (localParts(schedDep(f), f.from?.tz).date) : dl.date)}"></label>
+      <label class="form-row"><span>Departs</span><input class="field mono" type="time" name="dep" required value="${esc(f ? localParts(schedDep(f), f.from?.tz).time : '')}"></label>
+      <label class="form-row"><span>Arrives</span><input class="field mono" type="time" name="arr" required value="${esc(f ? localParts(schedArr(f), f.to?.tz).time : al.time)}"></label></div>
+    <p class="form-hint">Times are local at each airport.</p>${tw}
+    <div class="form-grid"><label class="form-row"><span>Flight number <em>optional</em></span><input class="field mono" name="number" maxlength="8" placeholder="UA1" autocapitalize="characters" value="${esc(f ? f.number : prev.number || '')}"></label>
+      <label class="form-row"><span>Aircraft <em>optional</em></span><input class="field" name="aircraft" maxlength="60" placeholder="Boeing 787-9" value="${esc(f?.aircraft?.name || '')}"></label></div>
+    ${extrasHTML(f || {})}
+    ${f ? `<div class="form-row"><span>Status</span>${chips('status', [['', 'Automatic'], ['cancelled', 'Cancelled'], ['diverted', 'Diverted']], /^(cancelled|diverted)$/.test(f.status) ? f.status : '')}</div>` : ''}
+    <p class="form-msg" role="alert"></p><button hidden></button></form>`);
+  const form = api.el.querySelector('form');
+  const from = airportField(form, 'from', 'From', f?.from), to = airportField(form, 'to', 'To', f?.to);
+  let arrTouched = !!f; const depI = form.querySelector('[name=dep]'), arrI = form.querySelector('[name=arr]');
+  const guess = () => { if (arrTouched || !depI.value || !from.get() || !to.get()) return; const d = zoned(form.date.value, depI.value, from.get().tz); arrI.value = localParts(estArr(d, from.get(), to.get()), to.get().tz).time; };
+  depI.oninput = guess; form.addEventListener('airport', guess); arrI.oninput = () => { arrTouched = true; };
+  form.querySelector('[name=number]').addEventListener('input', e => { e.target.value = e.target.value.toUpperCase().replace(/\s+/g, ''); });
+  const save = async () => {
+    const msg = form.querySelector('.form-msg'); msg.textContent = '';
+    if (!from.get() || !to.get()) { msg.textContent = 'Choose both airports.'; return; }
+    if (!form.reportValidity()) return;
+    const fd = new FormData(form), a1 = from.get(), a2 = to.get();
+    const d = zoned(fd.get('date'), fd.get('dep'), a1.tz), a = arrivalFrom(d, fd.get('arr'), a2.tz, estArr(d, a1, a2));
+    if (!isFinite(a)) { msg.textContent = 'The arrival has to be after the departure (within 30 hours).'; return; }
+    const ac = (fd.get('aircraft') || '').trim();
+    const body = { number: (fd.get('number') || '').trim(), date: fd.get('date'), from: a1, to: a2, sched_dep: iso(d), sched_arr: iso(a), duration_min: Math.round((a - d) / MIN),
+      aircraft: ac ? { ...(f?.aircraft || {}), name: ac } : f?.aircraft?.code ? { ...f.aircraft, name: '' } : null, ...readExtras(fd) };
+    if (f) {
+      const st = fd.get('status'); body.status = st || (/^(cancelled|diverted)$/.test(f.status) ? 'scheduled' : f.status || 'scheduled');
+      if (body.from.iata !== f.from?.iata || body.to.iata !== f.to?.iata) body.distance_km = Math.round(gcKm(a1, a2));
+      const btn = api.el.querySelector('[data-sheet-right]'); btn.disabled = true;
+      try { const { flight } = await apiFetch('/api/flights/' + f.id, { method: 'PATCH', body: JSON.stringify(body) }); api.close(); replaceFlight(flight); toast('Saved'); }
+      catch (e) { btn.disabled = false; toast(e.message); }
+    } else { body.source = 'manual'; body.status = 'scheduled'; body.distance_km = Math.round(gcKm(a1, a2)); await saveNew(api, body); }
+  };
+  form.onsubmit = e => { e.preventDefault(); save(); };
+  api.el.querySelector('.sheet-top .r').onclick = e => { e.stopPropagation(); save(); };
+}
+
+/* ================= import ================= */
+function parseCSV(text) {
+  const rows = []; let row = [], cell = '', q = false;
+  text = text.replace(/^﻿/, '');
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; }
+    else if (c === '"') q = true; else if (c === ',' || c === ';' && !text.slice(0, 200).includes(',')) { row.push(cell); cell = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+    else cell += c;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter(r => r.some(x => x.trim()));
+}
+function importCSV() {
+  const pick = $('#csvPick'); pick.value = '';
+  pick.onchange = async () => { const file = pick.files[0]; if (!file) return; csvPreview(await file.text(), file.name); };
+  pick.click();
+}
+async function csvPreview(text, name) {
+  const api = openSheet({ title: 'Import flights', left: 'Cancel', body: '<div class="loading"><span></span>Reading the file…</div>' });
+  const rows = parseCSV(text); if (rows.length < 2) return api.set(`<p class="sheet-text">${esc(name)} has no flights we can read. Use a Flighty export, or columns Date, Flight, From, To.</p>`);
+  const head = rows[0].map(h => h.trim().toLowerCase()), col = (...names) => { for (const n of names) { const i = head.indexOf(n); if (i >= 0) return i; } for (const n of names) { const i = head.findIndex(h => h.startsWith(n)); if (i >= 0) return i; } return -1; };
+  const C = { date: col('date'), airline: col('airline'), flight: col('flight', 'flight number', 'number'), from: col('from', 'origin', 'departure airport'), to: col('to', 'destination', 'arrival airport'),
+    depT: col('dep terminal', 'departure terminal'), depG: col('dep gate', 'departure gate'), arrT: col('arr terminal', 'arrival terminal'), arrG: col('arr gate', 'arrival gate'), cx: col('canceled', 'cancelled'), div: col('diverted to'),
+    gds: col('gate departure (scheduled)', 'scheduled departure', 'departure time', 'dep time', 'departure'), gda: col('gate departure (actual)'), tos: col('take off (scheduled)'), toa: col('take off (actual)'),
+    gas: col('gate arrival (scheduled)', 'scheduled arrival', 'arrival time', 'arr time', 'arrival'), gaa: col('gate arrival (actual)'), lds: col('landing (scheduled)'), lda: col('landing (actual)'),
+    ac: col('aircraft type name', 'aircraft'), tail: col('tail number', 'registration'), pnr: col('pnr', 'confirmation'), seat: col('seat'), cabin: col('cabin class', 'cabin'), reason: col('flight reason', 'reason'), notes: col('notes') };
+  if (C.from < 0 || C.to < 0 || C.date < 0) return api.set('<p class="sheet-text">This file needs at least Date, From and To columns (a Flighty export has them).</p>');
+  const get = (r, k) => (C[k] >= 0 ? String(r[C[k]] ?? '').trim() : '');
+  const data = rows.slice(1);
+  // Look up each airport and airline code once.
+  const codes = [...new Set(data.flatMap(r => [get(r, 'from'), get(r, 'to')]).map(s => s.toUpperCase()).filter(s => /^[A-Z0-9]{3,4}$/.test(s)))];
+  const al = [...new Set(data.map(r => get(r, 'airline').toUpperCase()).filter(s => /^[A-Z0-9]{2,3}$/.test(s)))];
+  const AP = {}, AL = {}; let done = 0;
+  const step = () => api.set(`<div class="loading"><span></span>Finding airports ${done} of ${codes.length + al.length}…</div>`);
+  step();
+  const pool = async (list, fn) => { const q = [...list]; await Promise.all(Array.from({ length: 6 }, async () => { while (q.length) { const x = q.shift(); try { await fn(x); } catch {} done++; if (done % 5 === 0) step(); } })); };
+  await pool(codes, async c => { const r = await apiFetch('/api/airports?q=' + c); const l = Array.isArray(r) ? r : r.airports || []; AP[c] = l.find(a => a.iata === c || a.icao === c) || null; });
+  await pool(al, async c => { const r = await apiFetch('/api/airlines?q=' + c); const l = Array.isArray(r) ? r : r.airlines || []; AL[c] = l.find(a => a.iata === c || a.icao === c) || null; });
+  const flights = [], bad = [];
+  for (const r of data) {
+    const a1 = AP[get(r, 'from').toUpperCase()], a2 = AP[get(r, 'to').toUpperCase()], rawDate = get(r, 'date');
+    const date = (/^\d{4}-\d{2}-\d{2}/.exec(rawDate) || [])[0] || (() => { const t = Date.parse(rawDate); return isFinite(t) ? new Date(t - new Date(t).getTimezoneOffset() * MIN).toISOString().slice(0, 10) : ''; })();
+    if (!a1 || !a2 || !date) { bad.push(r); continue; }
+    const t = (k, tz) => { const v = get(r, k); if (!v) return null; if (/[zZ]|[+-]\d{2}:?\d{2}$/.test(v)) return iso(Date.parse(v)); const m = /(\d{4}-\d{2}-\d{2})?[T\s]*(\d{1,2}):(\d{2})/.exec(v); if (!m) return null; return iso(zoned(m[1] || date, `${m[2].padStart(2, '0')}:${m[3]}`, tz)); };
+    let num = get(r, 'flight').toUpperCase().replace(/\s+/g, ''); const alc = get(r, 'airline').toUpperCase(), airline = AL[alc] || null;
+    if (/^\d{1,4}[A-Z]?$/.test(num) && (airline?.iata || /^[A-Z0-9]{2}$/.test(alc))) num = (airline?.iata || alc) + num;
+    const cab = get(r, 'cabin').toLowerCase(), rea = get(r, 'reason').toLowerCase(), cx = /^(true|yes|1|y)$/i.test(get(r, 'cx'));
+    const sd = t('gds', a1.tz) || t('tos', a1.tz), sa = t('gas', a2.tz) || t('lds', a2.tz);
+    flights.push({ number: /^[A-Z0-9]{2}\d{1,4}[A-Z]?$/.test(num) ? num : '', airline: airline ? { iata: airline.iata, icao: airline.icao, name: airline.name } : null, date, from: a1, to: a2,
+      sched_dep: sd, sched_arr: sa && sd && T(sa) > T(sd) ? sa : null, act_dep: t('gda', a1.tz) || t('toa', a1.tz), act_arr: t('gaa', a2.tz) || t('lda', a2.tz),
+      dep_terminal: get(r, 'depT'), dep_gate: get(r, 'depG'), arr_terminal: get(r, 'arrT'), arr_gate: get(r, 'arrG'),
+      status: cx ? 'cancelled' : get(r, 'div') ? 'diverted' : 'scheduled', aircraft: get(r, 'ac') || get(r, 'tail') ? { name: get(r, 'ac'), code: '', reg: get(r, 'tail') } : null,
+      seat: get(r, 'seat').toUpperCase(), cabin: /first/.test(cab) ? 'first' : /business/.test(cab) ? 'business' : /premium/.test(cab) ? 'premium' : /economy|coach/.test(cab) ? 'economy' : '',
+      reason: /leisure|personal/.test(rea) ? 'leisure' : /business/.test(rea) ? 'business' : rea ? 'other' : '', confirmation: get(r, 'pnr').toUpperCase(), notes: get(r, 'notes'), source: 'import',
+      distance_km: Math.round(gcKm(a1, a2)) });
+  }
+  if (!flights.length) return api.set(`<p class="sheet-text">None of the ${data.length} rows had airports we recognise. Check the From and To columns hold airport codes like SFO.</p>`);
+  const years = flights.map(f => f.date.slice(0, 4)).sort(), km = flights.reduce((s, f) => s + (f.distance_km || 0), 0);
+  api.set(`<div class="import-sum"><b class="mono">${fmtNum(flights.length)}</b><span>flights found in ${esc(name)}</span></div>
+    <p class="sheet-text">${years[0] === years[years.length - 1] ? years[0] : `${years[0]} to ${years[years.length - 1]}`} · ${esc(fmtDist(km))}${bad.length ? ` · ${bad.length} ${bad.length === 1 ? 'row' : 'rows'} skipped (airport not found)` : ''}. Flights you already have are skipped.</p>
+    <div class="stubs preview">${flights.slice(0, 6).map(f => `<div class="stub static"><div class="stub-main"><div class="stub-route"><b>${esc(codeOf(f.from))}</b><i></i><b>${esc(codeOf(f.to))}</b></div><div class="stub-meta"><span class="mono">${esc(prettyNo(f.number) || '—')}</span><span>${esc(f.date)}</span></div></div></div>`).join('')}</div>
+    ${flights.length > 6 ? `<p class="quiet center">and ${flights.length - 6} more</p>` : ''}
+    <button class="btn black wide" data-go>Import ${fmtNum(flights.length)} ${flights.length === 1 ? 'flight' : 'flights'}</button>`);
+  api.el.querySelector('[data-go]').onclick = e => runImport(api, flights, e.currentTarget);
+}
+async function runImport(api, flights, btn) {
+  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>Importing…';
+  try {
+    let added = 0, skipped = 0;
+    for (let i = 0; i < flights.length; i += 2000) { const r = await apiFetch('/api/flights/import', { method: 'POST', body: JSON.stringify({ flights: flights.slice(i, i + 2000) }) }); added += r.added || 0; skipped += r.skipped || 0; }
+    api.close(); toast(`Added ${added} ${added === 1 ? 'flight' : 'flights'}${skipped ? `, skipped ${skipped} you already had` : ''}`);
+    await loadFlights(true);
+  } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = 'Try again'; }
+}
+async function importTripBook() {
+  const api = openSheet({ title: 'Import from TripBook', left: 'Cancel', body: '<div class="loading"><span></span>Looking through your TripBook trips…</div>' });
+  try {
+    const { drafts = [] } = await apiFetch('/api/tripbook-flights');
+    const have = new Set(FLIGHTS.map(f => `${f.number}|${f.date}`)), list = drafts.map(d => ({ ...d, _have: have.has(`${d.number}|${d.date}`), _noRoute: !d.from || !d.to }));
+    if (!list.length) return api.set('<p class="sheet-text">No flights found in your TripBook trips. Flights show up here when a trip has a flight stop or reservation with a flight number, like "BA 283".</p>');
+    api.set(`<p class="sheet-text">${list.length} ${list.length === 1 ? 'flight' : 'flights'} in your trips. Choose the ones to add.</p>
+      <form class="checklist">${list.map((d, i) => `<label class="check-row"><input type="checkbox" name="i" value="${i}" ${d._have || d._noRoute ? 'disabled' : 'checked'}><span class="stub-route sm"><b>${esc(d.from ? codeOf(d.from) : '···')}</b><i></i><b>${esc(d.to ? codeOf(d.to) : '···')}</b></span>
+        <span class="cr-meta"><b class="mono">${esc(prettyNo(d.number))}</b> · ${esc(fmtDate(Date.parse(d.date + 'T12:00:00Z'), 'UTC', { day: 'numeric', month: 'short', year: 'numeric' }))}<small>${esc(d._have ? 'Already in FlightView' : d._noRoute ? 'Route not found. Add it by hand with the + button.' : d.notes || '')}</small></span></label>`).join('')}</form>
+      <p class="quiet">Flights without a departure time get one estimated from the trip's day; check them after importing.</p>
+      <button class="btn black wide" data-go>Add selected flights</button>`);
+    api.el.querySelector('[data-go]').onclick = e => {
+      const pick = [...api.el.querySelectorAll('input[name=i]:checked')].map(x => list[+x.value]).map(({ _have, _noRoute, ...d }) => ({ ...d, source: 'tripbook' }));
+      if (!pick.length) return toast('Choose at least one flight');
+      runImport(api, pick, e.currentTarget);
+    };
+  } catch (e) { api.set(`<p class="sheet-text">${esc(e.message)}</p>`); }
+}
+
+/* ================= passport ================= */
+const regionName = (() => { let dn; try { dn = new Intl.DisplayNames(['en'], { type: 'region' }); } catch {} return c => { try { return (dn && c && dn.of(c.toUpperCase())) || c || ''; } catch { return c || ''; } }; })();
+const hash = s => [...String(s)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 2166136261);
+function stats(year) {
+  const fl = FLIGHTS.filter(f => flown(f) && okPt(f.from) && okPt(f.to) && (!year || localParts(depT(f), f.from?.tz).date.startsWith(year)));
+  const count = (key, list = fl) => { const m = new Map(); for (const f of list) for (const k of [].concat(key(f))) if (k) m.set(k, (m.get(k) || 0) + 1); return [...m].sort((a, b) => b[1] - a[1]); };
+  const km = fl.reduce((s, f) => s + distOf(f), 0), mins = fl.reduce((s, f) => s + ((arrT(f) - depT(f)) / MIN || blockMin(f) || 0), 0);
+  const apInfo = new Map(); fl.forEach(f => [f.from, f.to].forEach(a => apInfo.set(codeOf(a), a)));
+  const airports = count(f => [codeOf(f.from), codeOf(f.to)]), airlines = count(f => airlineName(f) || f.airline?.iata), aircraft = count(f => f.aircraft?.name || f.aircraft?.code);
+  const routes = count(f => [codeOf(f.from), codeOf(f.to)].sort().join(' ⇄ ')), countries = count(f => [...new Set([f.from?.country, f.to?.country])]);
+  const months = count(f => localParts(depT(f), f.from?.tz).date.slice(0, 7));
+  // First arrival in each country (or first departure for a country you have only left from).
+  const firsts = new Map();
+  for (const f of [...fl].sort((a, b) => depT(a) - depT(b))) {
+    if (f.from?.country && !firsts.has(f.from.country)) firsts.set(f.from.country, { at: depT(f), ap: f.from, dep: true });
+    if (f.to?.country) { const cur = firsts.get(f.to.country); if (!cur || (cur.dep && cur.at > arrT(f))) firsts.set(f.to.country, { at: arrT(f), ap: f.to }); }
+  }
+  const byDist = [...fl].sort((a, b) => distOf(b) - distOf(a));
+  const delays = fl.map(arrDelay).filter(d => isFinite(d) && d > 0);
+  const home = (() => { const deps = count(f => codeOf(f.from)); return deps[0]?.[0] || airports[0]?.[0] || ''; })();
+  return { fl, km, mins, airports, airlines, aircraft, routes, countries, months, firsts, apInfo, home,
+    longest: byDist[0], shortest: byDist[byDist.length - 1], first: [...fl].sort((a, b) => depT(a) - depT(b))[0], redEyes: fl.filter(isRedEye).length,
+    delayMin: delays.length ? delays.reduce((s, d) => s + d, 0) : null };
+}
+const years = () => [...new Set(FLIGHTS.filter(flown).map(f => localParts(depT(f), f.from?.tz).date.slice(0, 4)))].sort().reverse();
+function mrz(name, s, since) {
+  const clean = x => String(x).toUpperCase().normalize('NFD').replace(/[^A-Z0-9 ]/g, '').trim().replace(/\s+/g, '<');
+  const pad = x => (x + '<'.repeat(44)).slice(0, 44);
+  return [pad(`P<FLV<<${clean(name || 'TRAVELLER')}`), pad(`${s.fl.length}FLT<<${Math.round(s.km)}KM<<${s.airports.length}APT<<${s.countries.length}CTY<<${since || ''}`)];
+}
+function identityPage(s, yr) {
+  const me = SHARED ? {} : session(), name = me.name || (me.email || '').split('@')[0] || 'Traveller';
+  const allFirst = FLIGHTS.filter(flown).sort((a, b) => depT(a) - depT(b))[0];
+  const since = allFirst ? localParts(depT(allFirst), allFirst.from?.tz).date.slice(0, 4) : '—';
+  const [l1, l2] = mrz(name, s, since === '—' ? '' : since), home = s.apInfo.get(s.home);
+  const fld = (k, v, cls = '') => `<div class="idf ${cls}"><small>${k}</small><b>${esc(v)}</b></div>`;
+  return `<section class="id-page" aria-label="Passport identity page">
+    <svg class="guilloche" viewBox="0 0 400 240" preserveAspectRatio="none" aria-hidden="true">${Array.from({ length: 9 }, (_, i) => `<path d="M0 ${40 + i * 18} C 60 ${10 + i * 18}, 120 ${80 + i * 18}, 200 ${40 + i * 18} S 340 ${i * 18}, 400 ${40 + i * 18}"/>`).join('')}</svg>
+    <div class="id-top"><span>FlightView</span><span>Passport</span><span class="mono">P&lt;FLV</span></div>
+    <div class="id-body">
+      <div class="id-mono" aria-hidden="true"><b>${esc(initials(name))}</b><svg class="ic"><use href="#i-mark"/></svg></div>
+      <div class="id-fields">
+        ${fld('Name', name, 'wide')}
+        ${fld('Member since', since)}${fld('Home airport', s.home ? `${s.home}${home?.city ? ' · ' + home.city : ''}` : '—')}
+        ${fld(yr ? `Flights in ${yr}` : 'Flights', fmtNum(s.fl.length))}${fld('Distance', fmtDist(s.km) || '0 ' + unit())}
+      </div>
+    </div>
+    <div class="mrz" aria-label="Machine-readable zone"><span>${esc(l1)}</span><span>${esc(l2)}</span></div>
+  </section>`;
+}
+function passportPreview() {
+  const s = stats(''), any = s.fl.length;
+  return `<div class="pp-preview">${identityPage(s, '')}
+    ${any ? `<div class="pp-nums"><div><b>${fmtNum(s.fl.length)}</b><small>${s.fl.length === 1 ? 'flight' : 'flights'}</small></div><div><b>${fmtNum(kmOrMi(s.km))}</b><small>${unit()}</small></div><div><b>${s.countries.length}</b><small>${s.countries.length === 1 ? 'country' : 'countries'}</small></div></div>`
+      : '<p class="sheet-text center">Your passport fills in as you fly. Add a flight you\'ve already taken to stamp your first country.</p>'}
+    <button class="btn black wide" data-act="passport">${ic('passport')}Open passport</button></div>`;
+}
+let PP_YEAR = '', ppMap = null;
+function openPassport(year = PP_YEAR) {
+  PP_YEAR = year; const el = $('#passport'); el.hidden = false; document.body.classList.add('pp-open');
+  const s = stats(year), ys = years(), any = s.fl.length;
+  const big = (n, label, sub) => `<div class="big"><b>${n}</b><small>${label}</small>${sub ? `<span>${sub}</span>` : ''}</div>`;
+  const days = s.mins / 1440, around = s.km / AROUND_KM, moon = s.km / MOON_KM * 100;
+  const rec = (k, v, sub) => (v ? `<div class="rec"><small>${k}</small><b>${esc(v)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</div>` : '');
+  const fl1 = f => (f ? `${codeOf(f.from)} → ${codeOf(f.to)}` : ''), flSub = f => (f ? `${fmtDist(distOf(f))} · ${prettyNo(f.number) || ''} ${fmtDate(depT(f), f.from?.tz, { month: 'short', year: 'numeric' })}`.trim() : '');
+  const top = (title, list, fmt = x => x) => { if (!list.length) return ''; const max = list[0][1]; return `<section class="top"><h3>${title}</h3><ol>${list.slice(0, 5).map(([k, n]) => `<li><span class="tk">${esc(fmt(k))}</span><span class="bar" aria-hidden="true"><i style="width:${Math.max(4, n / max * 100).toFixed(1)}%"></i></span><b class="mono">${n}</b></li>`).join('')}</ol></section>`; };
+  const bm = s.months[0];
+  el.innerHTML = `<div class="pp-wrap">
+    <header class="pp-bar"><button class="round" data-pp="close" aria-label="Close passport">${ic('x')}</button><h1>Passport</h1><span class="grow"></span>${any ? `<button class="btn sm" data-pp="share">${ic('share', 'sm')}Share</button>` : ''}</header>
+    <nav class="years" aria-label="Year">${['', ...ys].map(y => `<button class="year-chip" data-year="${y}" aria-pressed="${y === year}">${y || 'All time'}</button>`).join('')}</nav>
+    <div class="pp-grid">
+      <div class="pp-col">${identityPage(s, year)}
+        ${any ? `<section class="ledger" aria-label="Totals">
+          <div class="lg-row">${big(fmtNum(s.fl.length), s.fl.length === 1 ? 'flight' : 'flights')}${big(`${fmtNum(kmOrMi(s.km))}`, PREF.units === 'mi' ? 'miles' : 'kilometres', `${fmtNum(PREF.units === 'mi' ? s.km : s.km * 0.621371)} ${PREF.units === 'mi' ? 'km' : 'mi'}`)}</div>
+          <div class="lg-perf" aria-hidden="true"></div>
+          <p class="lg-compare"><span><b class="mono">${around >= 10 ? Math.round(around) : around.toFixed(1)}×</b> around the Earth</span><span><b class="mono">${moon >= 100 ? (moon / 100).toFixed(1) + '×' : moon < 1 ? moon.toFixed(1) + '%' : Math.round(moon) + '%'}</b> ${moon >= 100 ? 'the way to the Moon' : 'of the way to the Moon'}</span></p>
+          <div class="lg-perf" aria-hidden="true"></div>
+          <div class="lg-air"><small>Time in the air</small><b class="mono">${days >= 1 ? `${Math.floor(days)}<i>d</i> ${Math.round((days % 1) * 24)}<i>h</i>` : `${Math.floor(s.mins / 60)}<i>h</i> ${Math.round(s.mins % 60)}<i>m</i>`}</b><span>${fmtNum(s.mins / 60)} hours</span></div>
+          <div class="lg-perf" aria-hidden="true"></div>
+          <div class="lg-four">${big(s.airports.length, 'airports')}${big(s.airlines.length, 'airlines')}${big(s.countries.length, 'countries')}${big(s.aircraft.length, 'aircraft types')}</div>
+        </section>` : `<div class="empty pp-empty"><h3>${year ? `No flights in ${year}` : 'Your passport is empty'}</h3><p>Stamps, totals and records fill in from the flights you've taken. Add a past flight, or import your history from a Flighty CSV.</p><button class="btn black" data-pp="add">${ic('plus')}Add a past flight</button></div>`}
+      </div>
+      ${any ? `<div class="pp-col">
+        <section class="pp-map-card"><div class="pp-map" id="ppMap" role="img" aria-label="Map of ${s.fl.length} flights"></div></section>
+        <section class="stamps-page" aria-label="Stamps"><h2>Stamps <small>${s.countries.length}</small></h2><div class="stamps">${[...s.firsts].map(([c, v]) => stamp(c, v)).join('')}</div></section>
+      </div>
+      <section class="records" aria-label="Records"><h2>Records</h2><div class="rec-grid">
+        ${rec('Longest flight', fl1(s.longest), flSub(s.longest))}${s.fl.length > 1 ? rec('Shortest flight', fl1(s.shortest), flSub(s.shortest)) : ''}
+        ${rec('Most-flown route', s.routes[0]?.[1] > 1 ? s.routes[0][0] : '', s.routes[0]?.[1] > 1 ? `${s.routes[0][1]} times` : '')}
+        ${rec('Most-flown airline', s.airlines[0]?.[0], s.airlines[0] ? `${s.airlines[0][1]} ${s.airlines[0][1] === 1 ? 'flight' : 'flights'}` : '')}
+        ${rec('Most-flown aircraft', s.aircraft[0]?.[0], s.aircraft[0] ? `${s.aircraft[0][1]} ${s.aircraft[0][1] === 1 ? 'flight' : 'flights'}` : '')}
+        ${rec('Busiest month', bm ? fmtDate(Date.parse(bm[0] + '-15T12:00:00Z'), 'UTC', { month: 'long', year: 'numeric' }) : '', bm ? `${bm[1]} ${bm[1] === 1 ? 'flight' : 'flights'}` : '')}
+        ${rec('First flight', s.first ? fmtDate(depT(s.first), s.first.from?.tz, { day: 'numeric', month: 'long', year: 'numeric' }) : '', s.first ? `${codeOf(s.first.from)} → ${codeOf(s.first.to)} ${prettyNo(s.first.number)}` : '')}
+        ${rec('Red-eyes', String(s.redEyes), s.redEyes ? 'overnight into the morning' : 'none so far')}
+        ${s.delayMin != null ? rec('Time lost to delays', dur(s.delayMin, true), 'arrival delays, where known') : ''}
+      </div></section>
+      <section class="tops" aria-label="Top lists">
+        ${top('Airports', s.airports, k => `${k}${s.apInfo.get(k)?.city ? ' · ' + s.apInfo.get(k).city : ''}`)}${top('Airlines', s.airlines)}${top('Aircraft', s.aircraft)}${top('Routes', s.routes)}${top('Countries', s.countries, regionName)}
+      </section>` : ''}
+    </div></div>`;
+  el.onclick = e => {
+    const y = e.target.closest('[data-year]'); if (y) return openPassport(y.dataset.year);
+    const a = e.target.closest('[data-pp]')?.dataset.pp;
+    if (a === 'close') closePassport(); if (a === 'share') sharePassport(year); if (a === 'add') { closePassport(); addFlightSheet(); }
+  };
+  el.onkeydown = e => { if (e.key === 'Escape' && !$('.sheet-bg')) closePassport(); };
+  el.querySelector('[data-year][aria-pressed="true"]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+  if (!openPassport.focused) { el.querySelector('[data-pp="close"]').focus(); openPassport.focused = true; }
+  if (any) setTimeout(() => passportMap(s), 30);
+}
+function closePassport() { $('#passport').hidden = true; document.body.classList.remove('pp-open'); openPassport.focused = false; if (ppMap) { ppMap.remove(); ppMap = null; } $('#seg [data-tab="passport"]')?.focus(); }
+function passportMap(s) {
+  if (typeof L === 'undefined') return; if (ppMap) { ppMap.remove(); ppMap = null; }
+  ppMap = L.map('ppMap', { zoomControl: false, attributionControl: true, dragging: false, scrollWheelZoom: false, doubleClickZoom: false, boxZoom: false, keyboard: false, touchZoom: false, zoomSnap: 0.1 });
+  ppMap.attributionControl.setPrefix(false);
+  L.tileLayer(tileUrl(), { referrerPolicy: 'strict-origin-when-cross-origin', attribution: TILE_CREDIT }).addTo(ppMap);
+  const accent = cssVar('--accent'), ground = cssVar('--ground'), pts = [];
+  for (const f of s.fl) { const p = arc(f.from, f.to); pts.push(...p); L.polyline(p, { color: accent, weight: 1.6, opacity: .75, interactive: false }).addTo(ppMap); }
+  for (const [k, a] of s.apInfo) L.circleMarker([a.lat, a.lon], { radius: 2.6, color: accent, weight: 1.4, fillColor: ground, fillOpacity: 1, interactive: false }).addTo(ppMap);
+  ppMap.fitBounds(L.latLngBounds(pts), { padding: [18, 18], maxZoom: 5 });
+}
+/* A passport stamp per country: shape, rotation and ink vary by country code, the same way every time. */
+function stamp(cc, v) {
+  const h = hash(cc), shape = h % 4, rot = ((h >>> 3) % 23) - 11, inks = ['var(--accent)', 'var(--accent-deep)', 'var(--stamp-ink)'], ink = inks[(h >>> 5) % 3];
+  const name = regionName(cc).toUpperCase(), code = codeOf(v.ap), date = fmtDate(v.at, v.ap?.tz, { day: '2-digit', month: 'short', year: 'numeric' }).toUpperCase();
+  const nm = name.length > 18 ? name.slice(0, 17) + '.' : name, id = 'sp' + cc + h;
+  const mark = (x, y, s = 1) => `<path transform="translate(${x} ${y}) scale(${s})" d="M-23 0 h44 M13 -10 l10 10 l-10 10 M-13 -12 l14 12 l-14 12" fill="none" stroke-width="${4 / s}" stroke-linecap="round" stroke-linejoin="round"/>`;
+  let svg;
+  if (shape === 0) svg = `<svg viewBox="0 0 160 160"><defs><path id="${id}" d="M80 80 m-58 0 a58 58 0 1 1 116 0"/><path id="${id}b" d="M22 80 a58 58 0 0 0 116 0"/></defs>
+    <circle cx="80" cy="80" r="74" fill="none" stroke-width="3.5"/><circle cx="80" cy="80" r="50" fill="none" stroke-width="1.4"/>
+    <text class="st-arc" font-size="${nm.length > 12 ? 10.5 : 12.5}"><textPath href="#${id}" startOffset="50%" text-anchor="middle">${esc(nm)}</textPath></text>
+    <text class="st-arc" font-size="10"><textPath href="#${id}b" startOffset="50%" text-anchor="middle" dominant-baseline="hanging">ARRIVED · ${esc(code)}</textPath></text>
+    <text x="80" y="78" text-anchor="middle" class="st-code" font-size="26">${esc(code)}</text><text x="80" y="98" text-anchor="middle" class="st-date" font-size="9.5">${esc(date)}</text></svg>`;
+  else if (shape === 1) svg = `<svg viewBox="0 0 190 120"><rect x="4" y="4" width="182" height="112" rx="10" fill="none" stroke-width="3.5"/><rect x="11" y="11" width="168" height="98" rx="5" fill="none" stroke-width="1.2"/>
+    <text x="95" y="32" text-anchor="middle" class="st-arc" font-size="${nm.length > 14 ? 10.5 : 13}">${esc(nm)}</text><path d="M24 41 H166" stroke-width="1.2"/>
+    <text x="60" y="78" text-anchor="middle" class="st-code" font-size="30">${esc(code)}</text>${mark(140, 70, .9)}<text x="95" y="99" text-anchor="middle" class="st-date" font-size="10">${esc(date)}</text></svg>`;
+  else if (shape === 2) svg = `<svg viewBox="0 0 190 130"><ellipse cx="95" cy="65" rx="90" ry="60" fill="none" stroke-width="3.5"/><ellipse cx="95" cy="65" rx="80" ry="51" fill="none" stroke-width="1.2" stroke-dasharray="2 4"/>
+    <text x="95" y="40" text-anchor="middle" class="st-arc" font-size="${nm.length > 14 ? 10 : 12}">${esc(nm)}</text><text x="95" y="76" text-anchor="middle" class="st-code" font-size="28">${esc(code)}</text>
+    <text x="95" y="96" text-anchor="middle" class="st-date" font-size="9.5">${esc(date)}</text></svg>`;
+  else { const oct = (r, c = 80) => Array.from({ length: 8 }, (_, i) => { const a = (i * 45 + 22.5) * RAD; return `${(c + r * Math.cos(a)).toFixed(1)},${(c + r * Math.sin(a)).toFixed(1)}`; }).join(' ');
+    svg = `<svg viewBox="0 0 160 160"><polygon points="${oct(74)}" fill="none" stroke-width="3.5"/><polygon points="${oct(65)}" fill="none" stroke-width="1.2"/>
+    <text x="80" y="52" text-anchor="middle" class="st-arc" font-size="${nm.length > 12 ? 9.5 : 11.5}">${esc(nm)}</text>${mark(80, 70, .8)}<text x="80" y="104" text-anchor="middle" class="st-code" font-size="24">${esc(code)}</text>
+    <text x="80" y="121" text-anchor="middle" class="st-date" font-size="9">${esc(date)}</text></svg>`; }
+  return `<figure class="stamp s${shape}" style="--rot:${rot}deg;--ink:${ink};--dx:${((h >>> 7) % 13) - 6}px;--dy:${((h >>> 11) % 11) - 5}px" aria-label="${esc(`${regionName(cc)}, first arrival ${date} at ${code}`)}">${svg}</figure>`;
+}
+/* "Share passport": a portrait PNG of the year's stats and routes. */
+async function sharePassport(year) {
+  const s = stats(year), W = 1080, H = 1350, c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
+  try { await Promise.all(['700 40px "Space Mono"', '400 20px "Space Mono"', '700 80px "Bricolage Grotesque"', '600 30px "Figtree"'].map(f => document.fonts.load(f))); } catch {}
+  const INK = '#1B1A17', CREAM = '#F6F1E7', CORAL = '#D9472F', DIM = 'rgba(246,241,231,.6)';
+  const rr = (x, y, w, h, r) => { g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, r) : g.rect(x, y, w, h); };
+  g.fillStyle = CREAM; g.fillRect(0, 0, W, H);
+  rr(48, 48, W - 96, H - 96, 40); g.fillStyle = INK; g.fill();
+  const notchY = 1010; g.fillStyle = CREAM; [48, W - 48].forEach(x => { g.beginPath(); g.arc(x, notchY, 30, 0, Math.PI * 2); g.fill(); });
+  g.strokeStyle = 'rgba(246,241,231,.45)'; g.lineWidth = 3; g.setLineDash([12, 18]); g.beginPath(); g.moveTo(100, notchY); g.lineTo(W - 100, notchY); g.stroke(); g.setLineDash([]);
+  const me = session() || {}, name = me.name || 'Traveller';
+  g.fillStyle = CORAL; g.font = '700 30px "Space Mono", monospace'; g.textBaseline = 'alphabetic';
+  g.fillText(`FLIGHTVIEW PASSPORT · ${year || 'ALL TIME'}`.split('').join(String.fromCharCode(8202)), 112, 140);
+  g.fillStyle = CREAM; g.font = '700 84px "Bricolage Grotesque", sans-serif'; g.fillText(name.length > 18 ? name.split(' ')[0] : name, 108, 236);
+  // Routes, equirectangular, fitted to the flights.
+  const box = { x: 112, y: 290, w: W - 224, h: 420 }, all = s.fl.flatMap(f => arc(f.from, f.to));
+  let [minLa, maxLa, minLo, maxLo] = [Math.min(...all.map(p => p[0])), Math.max(...all.map(p => p[0])), Math.min(...all.map(p => p[1])), Math.max(...all.map(p => p[1]))];
+  const padLo = Math.max(8, (maxLo - minLo) * .08), padLa = Math.max(6, (maxLa - minLa) * .1); minLo -= padLo; maxLo += padLo; minLa -= padLa; maxLa += padLa;
+  const sc = Math.min(box.w / (maxLo - minLo), box.h / (maxLa - minLa)), ox = box.x + (box.w - (maxLo - minLo) * sc) / 2, oy = box.y + (box.h - (maxLa - minLa) * sc) / 2;
+  const P = p => [ox + (p[1] - minLo) * sc, oy + (maxLa - p[0]) * sc];
+  g.fillStyle = 'rgba(246,241,231,.13)';
+  for (let la = Math.ceil(minLa / 10) * 10; la <= maxLa; la += 10) for (let lo = Math.ceil(minLo / 10) * 10; lo <= maxLo; lo += 10) { const [x, y] = P([la, lo]); g.beginPath(); g.arc(x, y, 2.2, 0, Math.PI * 2); g.fill(); }
+  g.strokeStyle = CORAL; g.lineWidth = 3.2; g.lineCap = 'round'; g.globalAlpha = .9;
+  for (const f of s.fl) { const p = arc(f.from, f.to).map(P); g.beginPath(); p.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); }
+  g.globalAlpha = 1; g.fillStyle = INK; g.strokeStyle = CREAM; g.lineWidth = 3;
+  for (const [, a] of s.apInfo) { const [x, y] = P([a.lat, a.lon]); g.beginPath(); g.arc(x, y, 6, 0, Math.PI * 2); g.fill(); g.stroke(); }
+  // Numbers.
+  const num = (v, label, x, y, size = 92) => { g.fillStyle = CREAM; g.font = `700 ${size}px "Space Mono", monospace`; g.fillText(v, x, y); g.fillStyle = DIM; g.font = '600 28px "Figtree", sans-serif'; g.fillText(label, x, y + 44); };
+  num(fmtNum(s.fl.length), s.fl.length === 1 ? 'flight' : 'flights', 112, 830); num(fmtNum(kmOrMi(s.km)), PREF.units === 'mi' ? 'miles' : 'kilometres', 470, 830);
+  num(String(s.countries.length), 'countries', 112, 940, 56); num(String(s.airports.length), 'airports', 360, 940, 56); num(`${Math.round(s.mins / 60)}h`, 'in the air', 610, 940, 56);
+  g.fillStyle = DIM; g.font = '400 25px "Space Mono", monospace';
+  const [l1, l2] = mrz(name, s, ''); g.fillText(l1.slice(0, 40), 112, 1110); g.fillText(l2.slice(0, 40), 112, 1150);
+  g.strokeStyle = CORAL; g.lineWidth = 9; g.lineJoin = g.lineCap = 'round'; g.save(); g.translate(W - 250, 1210); g.scale(2.2, 2.2); g.beginPath();
+  g.moveTo(0, 12); g.lineTo(44, 12); g.moveTo(36, 2); g.lineTo(46, 12); g.lineTo(36, 22); g.moveTo(10, 0); g.lineTo(24, 12); g.lineTo(10, 24); g.lineWidth = 4; g.stroke(); g.restore();
+  g.fillStyle = CREAM; g.font = '700 26px "Space Mono", monospace'; g.fillText('FLIGHTVIEW', 112, 1222);
+  const blob = await new Promise(r => c.toBlob(r, 'image/png')), fname = `flightview-passport-${year || 'all-time'}.png`;
+  if (!NATIVE && navigator.canShare?.({ files: [new File([blob], fname, { type: 'image/png' })] })) { try { await navigator.share({ files: [new File([blob], fname, { type: 'image/png' })], title: 'My FlightView passport' }); return; } catch (e) { if (e?.name === 'AbortError') return; } }
+  saveFile(fname, 'image/png', blob); if (!NATIVE) toast('Passport card downloaded');
+}
+
+/* ================= settings ================= */
+function settingsSheet() {
+  const me = session() || {};
+  const seg = (name, opts, cur) => `<div class="seg-mini" role="radiogroup" aria-label="${name}">${opts.map(([v, l]) => `<label><input type="radio" name="${name}" value="${v}" ${cur === v ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div>`;
+  const row = (attr, icon, label, sub = '', cls = '') => `<button class="menu-item ${cls}" ${attr}>${ic(icon)}<span>${label}${sub ? `<small>${sub}</small>` : ''}</span></button>`;
+  const lockOn = !!window.fvNative?.lock;
+  openSheet({ title: 'Settings', left: 'Done',
+    body: `<div class="acct"><span class="av lg">${esc(initials(me.name || me.email))}</span><div><b>${esc(me.name || 'Signed in')}</b><small>${esc(me.email || '')}</small><small class="faint">TripBook account</small></div></div>
+      <div class="set-group"><div class="set-row"><span>Appearance</span>${seg('theme', [['light', 'Light'], ['dark', 'Dark'], ['system', 'System']], PREF.theme)}</div>
+        <div class="set-row"><span>Distance</span>${seg('units', [['km', 'km'], ['mi', 'mi']], PREF.units)}</div>
+        <div class="set-row"><span>Clock</span>${seg('clock', [['24', '24 h'], ['12', '12 h']], PREF.clock)}</div>
+        ${NATIVE ? `<label class="set-row"><span>Lock with Face ID</span><input type="checkbox" class="switch" name="lock" ${lockOn ? 'checked' : ''}></label>` : ''}</div>
+      <div class="menu-list">${row('data-x="csv"', 'download', 'Export all flights', 'A CSV file, in the same columns as a Flighty export')}
+        ${row('data-x="tb"', 'external', 'Open TripBook', 'Plan trips with the same account')}
+        ${row('data-x="out"', 'signout', 'Sign out', HOSTED ? 'Signs you out of TripBook on this site too' : '')}
+        ${row('data-x="del"', 'trash', 'Delete FlightView data', 'Removes all your flights. Your TripBook account stays.', 'danger')}</div>
+      <p class="quiet center">Map data and tiles © OpenStreetMap contributors. Routes from adsbdb, positions from adsb.lol, airports from mwgg/Airports, airlines from OpenFlights.</p>`,
+    mount: api => {
+      api.el.addEventListener('change', e => {
+        const t = e.target; if (t.name === 'theme') { LS.set('fv:theme', t.value); applyTheme(t.value); }
+        if (t.name === 'units') { LS.set('fv:units', t.value); render(); }
+        if (t.name === 'clock') { LS.set('fv:clock', t.value); render(); }
+        if (t.name === 'lock') { postNative({ type: 'lock', enabled: t.checked }); window.fvNative = { ...(window.fvNative || {}), lock: t.checked }; }
+      });
+      api.el.addEventListener('click', async e => {
+        const x = e.target.closest('[data-x]')?.dataset.x; if (!x) return;
+        if (x === 'csv') exportCSV();
+        if (x === 'tb') { if (NATIVE) postNative({ type: 'openTripBook' }); else location.href = HOSTED ? '/travel/tripbook/' : TB_SERVER + '/'; }
+        if (x === 'out') signOut();
+        if (x === 'del') {
+          if (!(await confirmSheet('Delete all FlightView data?', `All ${FLIGHTS.length} of your flights and share links are deleted for good. Your TripBook account and trips are not affected.`, 'Delete my flights'))) return;
+          try { await apiFetch('/api/me', { method: 'DELETE' }); FLIGHTS = []; cache(); api.close(); DETAIL = null; render(); fitView(); toast('Your FlightView data is deleted'); } catch (err) { toast(err.message); }
+        }
+      });
+    } });
+}
+function exportCSV() {
+  const head = ['Date', 'Airline', 'Flight', 'From', 'To', 'Dep Terminal', 'Dep Gate', 'Arr Terminal', 'Arr Gate', 'Canceled', 'Diverted To', 'Gate Departure (Scheduled)', 'Gate Departure (Actual)', 'Gate Arrival (Scheduled)', 'Gate Arrival (Actual)', 'Aircraft Type Name', 'Tail Number', 'PNR', 'Seat', 'Cabin Class', 'Flight Reason', 'Notes', 'Distance (km)'];
+  const q = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const lt = (s, tz) => (s ? (p => `${p.date}T${p.time}`)(localParts(T(s), tz)) : '');
+  const cap = s => (s ? s[0].toUpperCase() + s.slice(1) : '');
+  const rows = FLIGHTS.map(f => [f.date, f.airline?.icao || f.airline?.iata || '', (f.number || '').replace(/^[A-Z0-9]{2}(?=\d)/, ''), codeOf(f.from), codeOf(f.to), f.dep_terminal, f.dep_gate, f.arr_terminal, f.arr_gate, cancelled(f) ? 'true' : 'false', '',
+    lt(f.sched_dep, f.from?.tz), lt(f.act_dep, f.from?.tz), lt(f.sched_arr, f.to?.tz), lt(f.act_arr, f.to?.tz), f.aircraft?.name || f.aircraft?.code || '', f.aircraft?.reg || '', f.confirmation, f.seat, f.cabin === 'premium' ? 'Premium Economy' : cap(f.cabin), cap(f.reason), f.notes, Math.round(distOf(f))].map(q).join(','));
+  saveFile('flightview-flights.csv', 'text/csv', [head.join(','), ...rows].join('\n'));
+  if (!NATIVE) toast(`Exported ${FLIGHTS.length} flights`);
+}
+
+/* ================= shared flight (?share=…) ================= */
+async function startShared(token) {
+  $('#app').hidden = false; document.body.classList.add('shared');
+  $('#meBtn').hidden = true; $('.map-ctrls').hidden = true; $('#seg').hidden = true;
+  initMap(); initPanel();
+  $('#panelBody').innerHTML = '<div class="loading"><span></span>Opening the shared flight…</div>';
+  try {
+    const r = await apiFetch('/api/shared/' + encodeURIComponent(token), { headers: { Authorization: '' }, noSignOut: true });
+    SHARED = { token, by: r.by }; FLIGHTS = [r.flight]; DETAIL = r.flight.id;
+    document.title = `${prettyNo(r.flight.number) || 'Flight'} ${codeOf(r.flight.from)} → ${codeOf(r.flight.to)} · FlightView`;
+    $('#panel').classList.add('detail'); render(); fitView(false);
+    setInterval(tick, 30000);
+  } catch (e) { $('#panelBody').innerHTML = `<div class="empty"><h3>This flight isn't shared any more</h3><p>${esc(e.status === 404 ? 'The link was turned off, or the flight was deleted.' : e.message)}</p><a class="btn black" href="${esc(BASE)}">Open FlightView</a></div>`; }
+}
+async function liveShared() {
+  const f = FLIGHTS[0]; if (!f) return;
+  try { const r = await apiFetch('/api/shared/' + encodeURIComponent(SHARED.token), { headers: { Authorization: '' }, noSignOut: true }); FLIGHTS = [r.flight]; render(); } catch {}
+}

@@ -1,0 +1,93 @@
+# FlightView
+
+A Flighty-Pro-style flight tracker for friends and family: every flight you've taken and every one coming up on one
+map, the next one as a boarding pass with a live countdown, live status and position, and a passport that adds up the
+flying (distance, time in the air, airports, airlines, countries, stamps and records). It is TripBook's sister app: the
+same TripBook account signs you in to both. It runs as an iPhone app and as a website.
+
+- Website and API: https://flightview.rohandighe1.workers.dev
+- On foodscape.blog: https://foodscape.blog/travel/flightview/ (sign-in is the shared page at `/travel/`)
+- Expo project: `@foodscape/flightview`. iOS bundle ID: `com.rohanatstanford.flightview`, URL scheme `flightview`.
+
+## How it fits together
+
+| Folder | What it is |
+|---|---|
+| `web/` | The app UI: `index.html`, `styles.css`, `shell.js` (session, API, appearance, sheets, sign-in), `app.js` (map, flight panel, detail, add/import, passport, settings, shared flights), a service worker, manifest and icons. |
+| `server/` | One Cloudflare Worker: the flights API (D1), lookup and live position, the website (Workers KV) and share links. See `server/README.md`. |
+| `app/` | The Expo iOS app: a native shell around the bundled web app. It adds Google and Apple sign-in (through TripBook's server), an optional Face ID lock, flight notifications and the share sheet. |
+| `tools/build.mjs` | Inlines Leaflet, the fonts, the CSS and JS into `dist/index.html` (website) and `app/web/bundle.js` (iOS app). |
+| `tools/deploy-web.mjs` | Uploads `dist/` to the Worker's `SITE` KV namespace (`--local` for `wrangler dev`). |
+| `tools/export-web.mjs` | Copies `dist/` into another site's folder (foodscape.blog). |
+| `tools/build-data.mjs` | Downloads airports and airlines into `server/data/`. |
+| `tools/vendor/` | Leaflet 1.9 (BSD-2) and the fonts: Bricolage Grotesque, Figtree and Space Mono (SIL Open Font License, texts in `tools/vendor/fonts/OFL-*.txt`). |
+
+**Where the web app lives.** It works out its folder from the page address (`<base>` is `/travel/flightview/` on
+foodscape.blog, `/` elsewhere) and its server from the origin: on the FlightView Worker and in the iOS app the API is
+the same origin; on foodscape.blog it calls the FlightView Worker directly (CORS allows foodscape.blog).
+
+**Accounts.** FlightView has no accounts of its own. The session is TripBook's, kept in `localStorage['tb:session']`
+(`{token, email, name}`), so signing in at foodscape.blog/travel/ opens both apps. Every API call sends
+`Authorization: Bearer <token>`, and the Worker checks it with TripBook. Sign-in:
+- On flightview.rohandighe1.workers.dev: "Continue with Google" goes to TripBook's
+  `/api/auth/google/start?redirect=<this page>`, which returns with `#token=…`.
+- On foodscape.blog: no sign-in screen; without a session the app goes to `/travel/?next=flightview`.
+- In the iOS app: Google opens TripBook's flow in the system browser and returns to `flightview://auth`; Apple signs
+  in natively and posts the token to TripBook's `/api/auth/apple`.
+
+TripBook's server must list the FlightView pieces (already set in TripBook's `server/wrangler.toml`):
+`APP_SCHEMES` includes `flightview`, `ALLOWED_ORIGINS` includes `https://flightview.rohandighe1.workers.dev`, and
+`APPLE_BUNDLE_IDS` includes `com.rohanatstanford.flightview`.
+
+**Preferences on this device:** `fv:theme` (light, dark or system), `fv:units` (km or mi), `fv:clock` (24 or 12), the
+last tab, and the flight list cache `fv:c:flights` (the app shows it first and refreshes in the background).
+
+**Map.** OpenStreetMap's standard tiles, as in TripBook (the site's origin is sent as the referrer; tiles are cached on
+the device as you look at them, never bulk-downloaded), quietened with a CSS filter. The no-label CARTO basemap first
+planned now needs an API key, so it is not used.
+
+## Common tasks
+
+**Publish website changes** (needs `wrangler` and a Cloudflare API token)
+```sh
+npm run deploy:web            # build + upload dist/ to the FlightView Worker
+npm run export:foodscape      # build + copy into ../foodscape.blog/public/travel/flightview, then deploy foodscape.blog
+```
+
+**Test locally** against `wrangler dev` with dev sign-in:
+```sh
+cd server && npx wrangler dev --port 8787        # ALLOW_DEV_AUTH="true" in server/.dev.vars
+cd .. && npm run build && node tools/deploy-web.mjs --local
+open 'http://localhost:8787/?dev=rohan'          # signs in as the dev user "rohan" (localhost only)
+```
+To serve the page from somewhere else on localhost, set `localStorage['fv:dev-api'] = 'http://localhost:8787'`.
+
+**Publish to the iPhone app**
+```sh
+npm run build                 # refresh app/web/bundle.js
+cd app && npx eas-cli update --channel production -m "what changed"   # over the air, once the first build exists
+npx eas-cli build -p ios --auto-submit                                # new binary to TestFlight
+```
+
+## First iOS build (once, in your own terminal)
+
+The Expo project does not exist yet: `app/app.json` has no EAS `projectId` or `updates.url` (TripBook's were removed).
+
+```sh
+cd app
+npm install
+npx eas-cli@latest init       # creates @foodscape/flightview and writes extra.eas.projectId into app.json
+npx eas-cli@latest update:configure   # adds updates.url for over-the-air updates
+npx eas-cli@latest build -p ios --auto-submit
+```
+When prompted: sign in to Expo (`foodscape`) and your Apple ID, **reuse** the existing distribution certificate, let EAS
+create the provisioning profile and the App Store Connect app, and **reuse** the existing "[Expo] EAS Submit" API key.
+Sign in with Apple must be enabled for the new bundle ID (EAS offers to do it). The build lands in TestFlight in about
+20 minutes.
+
+## Data and credits
+
+- Map data and tiles © OpenStreetMap contributors (ODbL).
+- Airports: [mwgg/Airports](https://github.com/mwgg/Airports) (MIT). Airlines: [OpenFlights](https://openflights.org/data.html) (ODbL 1.0).
+- Routes: [adsbdb](https://www.adsbdb.com/). Live positions: [adsb.lol](https://adsb.lol/) (ODbL). Optional live status: AeroDataBox.
+- Fonts: Bricolage Grotesque, Figtree, Space Mono (SIL Open Font License 1.1).

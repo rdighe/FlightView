@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<script>/* Relative links resolve against the app's folder: / on its own site and in the iOS app, /travel/flightview/ on foodscape.blog. */
+document.write('<base href="' + (/^\/travel\/flightview(\/|$)/.test(location.pathname) ? '/travel/flightview/' : '/') + '">');</script>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#F6F1E7" id="themeColor">
+<meta name="color-scheme" content="light">
+<script>/* Light by default; dark or the system setting under Settings > Appearance (kept on this device). */
+(function () { var t = 'light'; try { t = localStorage.getItem('fv:theme') || 'light'; } catch (e) {}
+  var dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light'; })();</script>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="FlightView">
+<title>FlightView</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>/*LEAFLET_CSS*/</style>
+<style>/*STYLES*/</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <!-- One outline icon set: 24px grid, 1.75 stroke, round joins. -->
+    <symbol id="i-plane" viewBox="0 0 24 24"><path d="M10.2 13.8 3.5 11.6l1.3-1.3 6.6.9 4.3-4.3c.8-.8 2.1-.8 2.8 0 .8.7.8 2 0 2.8l-4.3 4.3.9 6.6-1.3 1.3-2.2-6.7-3 3 .2 2.2-1 1-1.3-3-3-1.3 1-1 2.2.2z"/></symbol>
+    <symbol id="i-takeoff" viewBox="0 0 24 24"><path d="M3 20.5h18M4.6 14.6l2.9 2.9 12.3-4.4a1.8 1.8 0 0 0-1.2-3.4l-4 1.4-6.5-4.3-1.9.7 3.9 5.3-3.8 1.3-2.2-1.6-1.5.5z"/></symbol>
+    <symbol id="i-landing" viewBox="0 0 24 24"><path d="M3 20.5h18M4.8 7.4l.6 4.6 13.1 3.6a1.8 1.8 0 0 0 1-3.5l-4.1-1.1-2.8-7-2-.5.7 6.5-3.9-1.1-1-2.6z"/></symbol>
+    <symbol id="i-seat" viewBox="0 0 24 24"><path d="M7.5 3.5v9a2.5 2.5 0 0 0 2.5 2.5h6.5M9.5 15 8 20.5m8.5-5.5 1.5 5.5M7.5 8.5h7a1.5 1.5 0 0 1 1.5 1.5v5"/></symbol>
+    <symbol id="i-gate" viewBox="0 0 24 24"><path d="M5.5 20.5v-16a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1v16M3 20.5h18M15 12.5h.01"/></symbol>
+    <symbol id="i-bag" viewBox="0 0 24 24"><path d="M9 7V4.8A1.3 1.3 0 0 1 10.3 3.5h3.4A1.3 1.3 0 0 1 15 4.8V7M5.5 7h13a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM9 7v13m6-13v13"/></symbol>
+    <symbol id="i-passport" viewBox="0 0 24 24"><path d="M6 3h11a1.5 1.5 0 0 1 1.5 1.5v15A1.5 1.5 0 0 1 17 21H6zm6 12a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zm-3.5-3.5h7M12 8c-.9 1-1.3 2.2-1.3 3.5s.4 2.5 1.3 3.5c.9-1 1.3-2.2 1.3-3.5S12.9 9 12 8zm-2.5 10h5"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.4 2.5 3.5 5.6 3.5 9s-1.1 6.5-3.5 9c-2.4-2.5-3.5-5.6-3.5-9S9.6 5.5 12 3z"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></symbol>
+    <symbol id="i-chev-r" viewBox="0 0 24 24"><path d="m9.5 5.5 6.5 6.5-6.5 6.5"/></symbol>
+    <symbol id="i-chev-l" viewBox="0 0 24 24"><path d="M15 5 8 12l7 7"/></symbol>
+    <symbol id="i-chev-d" viewBox="0 0 24 24"><path d="m6 9.5 6 6 6-6"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><path d="M10.5 18a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15zM16 16l5 5"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V3m0 0L8 7m4-4 4 4M7 10H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2h-1"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zm0-13v4.5l3 2"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zm0 3h16M8 3v4m8-4v4"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V3m0 0L7.5 7.5M12 3l4.5 4.5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></symbol>
+    <symbol id="i-pencil" viewBox="0 0 24 24"><path d="m14.5 5.5 4 4M4 20l1-5L16 4l4 4L9 19z"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v4.5h-4.5"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9m4 0h3M4 17h3m4 0h9M15 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm-6 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"/></symbol>
+    <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5m11 5V4h-5M4 15v5h5m11-5v5h-5"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/></symbol>
+    <symbol id="i-arrow-r" viewBox="0 0 24 24"><path d="M5 12h14m-5-5 5 5-5 5"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6m0-6-9 9m7 1v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
+    <symbol id="i-signout" viewBox="0 0 24 24"><path d="M10 4H5v16h5m4-12 4 4-4 4m4-4H9"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><path d="M6 10.5h12a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-8.5a1 1 0 0 1 1-1zm2.5 0V7a3.5 3.5 0 0 1 7 0v3.5"/></symbol>
+    <symbol id="i-tz" viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 3v18M7.5 7.5h.01M16.5 16.5h.01"/></symbol>
+    <symbol id="i-mark" viewBox="270 82 58 36"><path d="M276 100 l44 0 M312 90 l10 10 l-10 10 M286 88 l14 12 l-14 12" stroke-width="5"/></symbol>
+    <symbol id="i-jet" viewBox="0 0 24 24"><path stroke="none" fill="currentColor" d="M12 1.6c.8 0 1.35.95 1.35 2.1v5.35l7.9 4.7v2.05l-7.9-2.35v4.75l2.25 1.75v1.45L12 20.35 8.4 21.4v-1.45l2.25-1.75v-4.75l-7.9 2.35v-2.05l7.9-4.7V3.7c0-1.15.55-2.1 1.35-2.1z"/></symbol>
+    <symbol id="i-google" viewBox="0 0 48 48"><path fill="#EA4335" stroke="none" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.6 13.2l7.9 6.2C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" stroke="none" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 6.9l7.4 5.7c4.3-4 6.9-9.9 6.9-17.1z"/><path fill="#FBBC05" stroke="none" d="M10.5 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.2C.9 16.6 0 20.2 0 24s.9 7.4 2.6 10.8l7.9-6.2z"/><path fill="#34A853" stroke="none" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.4-5.7c-2.1 1.4-4.8 2.3-8.5 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.2C6.6 42.6 14.6 48 24 48z"/></symbol>
+    <symbol id="i-apple" viewBox="0 0 384 512"><path fill="currentColor" stroke="none" d="M318.7 268.7c-.2-36.7 16.4-64.4 50-84.8-18.8-26.9-47.2-41.7-84.7-44.6-35.5-2.8-74.3 20.7-88.5 20.7-15 0-49.4-19.7-76.4-19.7C63.3 141.2 4 184.8 4 273.5q0 39.3 14.4 81.2c12.8 36.7 59 126.7 107.2 125.2 25.2-.6 43-17.9 75.8-17.9 31.8 0 48.3 17.9 76.4 17.9 48.6-.7 90.4-82.5 102.6-119.3-65.2-30.7-61.7-90-61.7-91.9zm-56.6-164.2c27.3-32.4 24.8-61.9 24-72.5-24.1 1.4-52 16.4-67.9 34.9-17.5 19.8-27.8 44.3-25.6 71.9 26.1 2 49.9-11.4 69.5-34.3z"/></symbol>
+  </defs>
+</svg>
+
+<div id="signin" class="screen" hidden></div>
+<div id="app" hidden>
+  <div id="map" class="map" role="region" aria-label="Map of your flights"></div>
+  <header class="topbar">
+    <a class="brand" href="./" aria-label="FlightView home"><span class="brand-pass"><span>FLIGHTVIEW</span><svg class="ic" aria-hidden="true"><use href="#i-mark"/></svg></span></a>
+    <span class="grow"></span>
+    <button class="round" id="meBtn" aria-label="Settings"></button>
+  </header>
+  <div class="map-ctrls">
+    <button class="round" id="fitBtn" aria-label="Show all flights on the map"><svg class="ic" aria-hidden="true"><use href="#i-fit"/></svg></button>
+    <button class="round black" id="addBtn" aria-label="Add a flight"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg></button>
+  </div>
+  <section class="panel" id="panel" aria-label="Flights" data-detent="half">
+    <div class="panel-head" id="panelHead">
+      <button class="grab" id="grab" aria-label="Resize the flight list"><span></span></button>
+      <div class="seg" role="tablist" aria-label="Flights" id="seg">
+        <button role="tab" data-tab="up" aria-selected="true">Upcoming</button>
+        <button role="tab" data-tab="past" aria-selected="false">Past</button>
+        <button role="tab" data-tab="passport" aria-selected="false">Passport</button>
+        <span class="seg-thumb" aria-hidden="true"></span>
+      </div>
+    </div>
+    <div class="panel-body" id="panelBody"></div>
+  </section>
+</div>
+<div id="passport" class="passport-screen" hidden role="dialog" aria-modal="true" aria-label="Passport"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<input type="file" id="csvPick" accept=".csv,text/csv,text/plain" hidden>
+
+<script>/*LEAFLET_JS*/</script>
+<script>/*SHELL_JS*/</script>
+<script>/*APP_JS*/</script>
+</body>
+</html>

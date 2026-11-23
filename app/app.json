@@ -1,0 +1,68 @@
+{
+  "expo": {
+    "name": "FlightView",
+    "slug": "flightview",
+    "owner": "foodscape",
+    "version": "1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#F6F1E7",
+    "scheme": "flightview",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.rohanatstanford.flightview",
+      "appleTeamId": "38WJJ8J662",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSFaceIDUsageDescription": "FlightView can use Face ID to keep your flights private.",
+        "LSApplicationQueriesSchemes": ["tripbook"]
+      },
+      "usesAppleSignIn": true
+    },
+    "android": {
+      "package": "com.rohanatstanford.flightview",
+      "permissions": [
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT"
+      ]
+    },
+    "plugins": [
+      "expo-sharing",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#F6F1E7",
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 170,
+          "dark": { "backgroundColor": "#121110", "image": "./assets/splash-icon.png" }
+        }
+      ],
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "FlightView can use Face ID to keep your flights private."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/icon.png",
+          "color": "#D9472F"
+        }
+      ],
+      "expo-web-browser",
+      "expo-apple-authentication"
+    ],
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "requestHeaders": {
+        "expo-channel-name": "production"
+      },
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0
+    }
+  }
+}
