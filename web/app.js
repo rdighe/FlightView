@@ -1008,9 +1008,9 @@ async function csvPreview(text, name) {
     let num = get(r, 'flight').toUpperCase().replace(/\s+/g, ''); const alc = get(r, 'airline').toUpperCase(), airline = AL[alc] || null;
     if (/^\d{1,4}[A-Z]?$/.test(num) && (airline?.iata || /^[A-Z0-9]{2}$/.test(alc))) num = (airline?.iata || alc) + num;
     const cab = get(r, 'cabin').toLowerCase(), rea = get(r, 'reason').toLowerCase(), cx = /^(true|yes|1|y)$/i.test(get(r, 'cx'));
-    const sd = t('gds', a1.tz) || t('tos', a1.tz), sa = t('gas', a2.tz) || t('lds', a2.tz);
+    const gate = t('gds', a1.tz) && t('gas', a2.tz), sd = gate ? t('gds', a1.tz) : t('tos', a1.tz) || t('gds', a1.tz), sa = gate ? t('gas', a2.tz) : t('lds', a2.tz) || t('gas', a2.tz);
     flights.push({ number: /^[A-Z0-9]{2}\d{1,4}[A-Z]?$/.test(num) ? num : '', airline: airline ? { iata: airline.iata, icao: airline.icao, name: airline.name } : null, date, from: a1, to: a2,
-      sched_dep: sd, sched_arr: sa && sd && T(sa) > T(sd) ? sa : null, act_dep: t('gda', a1.tz) || t('toa', a1.tz), act_arr: t('gaa', a2.tz) || t('lda', a2.tz),
+      sched_dep: sd, sched_arr: sa && sd && T(sa) > T(sd) ? sa : null, act_dep: gate ? t('gda', a1.tz) || t('toa', a1.tz) : t('toa', a1.tz) || t('gda', a1.tz), act_arr: gate ? t('gaa', a2.tz) || t('lda', a2.tz) : t('lda', a2.tz) || t('gaa', a2.tz),
       dep_terminal: get(r, 'depT'), dep_gate: get(r, 'depG'), arr_terminal: get(r, 'arrT'), arr_gate: get(r, 'arrG'),
       status: cx ? 'cancelled' : get(r, 'div') ? 'diverted' : 'scheduled', aircraft: get(r, 'ac') || get(r, 'tail') ? { name: get(r, 'ac'), code: '', reg: get(r, 'tail') } : null,
       seat: get(r, 'seat').toUpperCase(), cabin: /first/.test(cab) ? 'first' : /business/.test(cab) ? 'business' : /premium/.test(cab) ? 'premium' : /economy|coach/.test(cab) ? 'economy' : '',
@@ -1118,7 +1118,7 @@ const AN = { dimension: 'airline', metric: 'count', route: '', routeSort: 'count
 function analyticsActivity(rows, year) {
   const months = FlightAnalytics.activity(rows, year), max = Math.max(1, ...months.map(m => m[AN.metric]));
   return `<section class="an-card an-activity"><div class="an-section-head"><div><span class="mono-cap">Travel rhythm</span><h2>When you took to the sky</h2></div><span class="an-caption">${year || `${months[0].key} → ${months.at(-1).key}`}</span></div>
-    <div class="an-months" role="list" aria-label="Monthly ${analyticsMetric(AN.metric).toLowerCase()}">${months.map(m => `<div role="listitem" class="an-month" title="${m.key}: ${esc(analyticsValue(m, AN.metric))}" aria-label="${m.key}: ${esc(analyticsValue(m, AN.metric))}"><span class="an-month-value">${AN.metric === 'count' ? m.count || '' : ''}</span><div class="an-month-track"><i style="height:${m[AN.metric] / max * 100}%"></i></div><small>${fmtDate(Date.parse(m.key + '-15T12:00:00Z'), 'UTC', { month: 'narrow' })}</small></div>`).join('')}</div><p class="an-caption">${analyticsMetric(AN.metric)} by departure month · airport local dates</p></section>`;
+    <div class="an-months" role="list" aria-label="Monthly ${analyticsMetric(AN.metric).toLowerCase()}">${months.map(m => `<div role="listitem" class="an-month" title="${m.key}: ${esc(analyticsValue(m, AN.metric))}" aria-label="${m.key}: ${esc(analyticsValue(m, AN.metric))}"><span class="an-month-value">${AN.metric === 'count' ? m.count || '' : ''}</span><div class="an-month-track"><i style="height:${m[AN.metric] / max * 100}%"></i></div><small>${m.yearly ? m.key : fmtDate(Date.parse(m.key + '-15T12:00:00Z'), 'UTC', { month: 'narrow' })}</small></div>`).join('')}</div><p class="an-caption">${analyticsMetric(AN.metric)} by departure ${months[0]?.yearly ? 'year' : 'month'} · airport local dates</p></section>`;
 }
 function analyticsBreakdown(rows) {
   const groups = FlightAnalytics.groups(rows, AN.dimension, AN.metric), total = FlightAnalytics.summarize(rows)[AN.metric];
@@ -1146,7 +1146,7 @@ function analyticsReliability(rows, s) {
 }
 function routeDetail(route) {
   if (!route) return '<p class="an-caption">Select a route to see its story.</p>';
-  const codes = route.key.split('~'), rows = route.rows, first = rows[0], last = rows.at(-1);
+  const codes = [...new Set(route.key.split('~'))], rows = route.rows, first = rows[0], last = rows.at(-1);
   const directional = codes.map(from => { const r = rows.filter(r => codeOf(r.f.from) === from); return { from, to: codes.find(c => c !== from) || from, rows: r, ...FlightAnalytics.summarize(r) }; });
   const carriers = FlightAnalytics.groups(rows, 'airline'), lead = carriers[0];
   return `<div class="an-route-heading"><span class="mono-cap">Route dossier · both directions</span><h3>${esc(codes.join(' ⇄ '))}</h3><p>${esc(codes.map(c => { const f = rows.find(r => codeOf(r.f.from) === c || codeOf(r.f.to) === c)?.f; return cityOf(codeOf(f?.from) === c ? f.from : f?.to); }).join(' / '))}</p></div>

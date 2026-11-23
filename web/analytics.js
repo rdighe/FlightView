@@ -17,14 +17,21 @@ const FlightAnalytics = (() => {
   function records(flights, now = Date.now()) {
     return flights.flatMap(f => {
       if (f._friend || f.status === 'cancelled' || !code(f.from) || !code(f.to)) return [];
-      const dep = time(f.act_dep) || time(f.sched_dep), arr = time(f.act_arr) || time(f.sched_arr);
-      // Completed flights only. A future record marked "landed" must not enter the history.
-      const date = Number.isFinite(dep) ? localDate(dep, f.from?.tz) : f.date || '';
-      const completed = Number.isFinite(arr) ? arr <= now : /^(landed|arrived)$/.test(f.status) && date && date <= localDate(now, f.from?.tz);
-      if (!completed || !date || (Number.isFinite(dep) && dep > now)) return [];
-      const actual = (time(f.act_arr) - time(f.act_dep)) / MIN, scheduled = (time(f.sched_arr) - time(f.sched_dep)) / MIN;
+      const dep = time(f.act_dep) || time(f.sched_dep);
+      // An arrival at or before the departure is a bad record (for example an overnight time stored on the departure date).
+      const goodArr = v => { const t = time(v); return Number.isFinite(t) && (!Number.isFinite(dep) || t > dep) ? t : NaN; };
+      const actArr = goodArr(f.act_arr), schedArr = goodArr(f.sched_arr), arr = Number.isFinite(actArr) ? actArr : schedArr;
+      const actual = (actArr - time(f.act_dep)) / MIN, scheduled = (schedArr - time(f.sched_dep)) / MIN;
       const minutes = positive(actual) || positive(scheduled) || positive(f.duration_min);
-      const delay = (time(f.act_arr) - time(f.sched_arr)) / MIN;
+      // Without any usable arrival time (date-only imports, for example) estimate one, so a past flight still counts.
+      const estimate = minutes || (positive(f.distance_km) ? positive(f.distance_km) / 800 * 60 + 30 : 0);
+      const date = Number.isFinite(dep) ? localDate(dep, f.from?.tz) : f.date || '';
+      const end = Number.isFinite(arr) ? arr : Number.isFinite(dep) ? dep + estimate * MIN : NaN;
+      const today = localDate(now, f.from?.tz);
+      const completed = Number.isFinite(end) ? end <= now : !!date && (date < today || (date === today && /^(landed|arrived)$/.test(f.status)));
+      if (!completed || !date || (Number.isFinite(dep) && dep > now)) return [];
+      // A delay beyond 12 hours is almost always a date mix-up in the record, so it is left out rather than counted.
+      const rawDelay = (actArr - schedArr) / MIN, delay = Math.abs(rawDelay) <= 720 ? rawDelay : NaN;
       const hour = Number.isFinite(dep) ? localHour(dep, f.from?.tz) : null;
       return [{ f, date, year: date.slice(0, 4), month: date.slice(0, 7), dep, km: positive(f.distance_km), minutes,
         actualDuration: positive(actual) || null, delay: Number.isFinite(delay) ? delay : null, route: routeKey(f),
@@ -67,6 +74,13 @@ const FlightAnalytics = (() => {
     return [...m].map(([key, rows]) => ({ key, rows, ...summarize(rows) })).sort((a, b) => b[metric] - a[metric] || a.key.localeCompare(b.key));
   }
   function activity(rows, year) {
+    if (!year) {
+      const first = rows[0]?.month, last = rows.at(-1)?.month;
+      // All time: monthly bars only while the history fits in 12 months, otherwise one bar per year so nothing is cut off.
+      if (first && last && (+last.slice(0, 4) - +first.slice(0, 4)) * 12 + +last.slice(5) - +first.slice(5) >= 12) {
+        return Array.from({ length: +last.slice(0, 4) - +first.slice(0, 4) + 1 }, (_, i) => { const key = String(+first.slice(0, 4) + i); return { key, yearly: true, ...summarize(rows.filter(r => r.year === key)) }; });
+      }
+    }
     const last = rows.at(-1)?.month, start = year ? `${year}-01` : last ? new Date(Date.UTC(+last.slice(0, 4), +last.slice(5) - 12, 1)).toISOString().slice(0, 7) : `${new Date().getUTCFullYear()}-01`;
     return Array.from({ length: 12 }, (_, i) => {
       const date = new Date(Date.UTC(+start.slice(0, 4), +start.slice(5) - 1 + i, 1)), key = date.toISOString().slice(0, 7), items = rows.filter(r => r.month === key);

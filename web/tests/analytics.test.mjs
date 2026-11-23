@@ -65,5 +65,26 @@ test('activity fills zero months and keeps local year boundaries', () => {
 test('empty or incomplete histories never manufacture performance or infinite metrics', () => {
   const s = A.summarize([]);
   assert.equal(s.onTime, null); assert.equal(s.medianDelay, null); assert.equal(s.avgMinutes, null); assert.equal(s.repeatShare, 0);
-  assert.equal(A.records([flight({ status: 'scheduled', sched_dep: null, sched_arr: null })], NOW).length, 0);
+  assert.equal(A.records([flight({ status: 'scheduled', sched_dep: null, sched_arr: null, date: '2027-01-01' })], NOW).length, 0);
+});
+
+test('past imports with only a date, or a departure but no arrival, still count; future ones do not', () => {
+  const rows = A.records([flight({ id: 'a', status: 'scheduled', sched_dep: null, sched_arr: null, date: '2022-03-05' }),
+    flight({ id: 'b', status: 'scheduled', sched_arr: null, date: '2022-04-05', sched_dep: '2022-04-05T16:00:00Z' }),
+    flight({ id: 'c', status: 'scheduled', sched_arr: null, date: '2026-11-23', sched_dep: '2026-11-23T11:30:00Z', distance_km: 4000 })], NOW);
+  assert.deepEqual(plain(rows.map(r => r.f.id)), ['a', 'b']);
+  assert.equal(A.summarize(rows).count, 2);
+});
+
+test('an arrival before departure or a 24-hour date slip is ignored, not counted as early or on time', () => {
+  const rows = A.records([flight({ act_dep: '2026-01-01T16:00:00Z', act_arr: '2026-01-01T03:00:00Z' }), flight({ act_arr: '2026-01-01T22:00:00Z' }), flight({ act_arr: '2025-12-31T22:00:00Z' })], NOW);
+  const s = A.summarize(rows);
+  assert.equal(s.count, 3); assert.equal(s.measured, 1);
+});
+
+test('all-time activity shows one bar per year once history spans more than 12 months', () => {
+  const rows = A.records([flight({ date: '2022-05-01', sched_dep: '2022-05-01T16:00:00Z', sched_arr: '2022-05-01T22:00:00Z' }), flight({ id: 'x', date: '2022-06-01', sched_dep: '2022-06-01T16:00:00Z', sched_arr: '2022-06-01T22:00:00Z' }), flight({})], NOW);
+  const a = A.activity(rows, '');
+  assert.deepEqual(plain(a.map(m => [m.key, m.count])), [['2022', 2], ['2023', 0], ['2024', 0], ['2025', 0], ['2026', 1]]);
+  assert.equal(A.activity(rows, '2022').length, 12);
 });
