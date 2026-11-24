@@ -109,23 +109,70 @@ sup { font-size: .5em; vertical-align: super; margin-left: 1px; letter-spacing: 
 .topbar .round .av { width: 44px; height: 44px; font-size: 13px; }
 
 @media (max-width: 899px) { #app:has(.panel[data-detent="full"]) .map-ctrls { opacity: 0; pointer-events: none; } }
-.map-ctrls { position: absolute; z-index: 1000; right: 16px; bottom: calc(var(--panel-h) + 14px); display: grid; gap: 12px; justify-items: center; transition: bottom .38s var(--ease); }
+.map-ctrls { position: absolute; z-index: 1000; right: 16px; bottom: calc(var(--panel-h) + 14px); display: grid; gap: 12px; justify-items: center; transition: bottom .38s var(--ease), opacity .2s; }
 
-/* ---------- the panel: bottom sheet on phones ---------- */
-.panel { position: absolute; z-index: 1100; left: 0; right: 0; bottom: 0; height: 50vh; background: var(--ground); border-radius: 26px 26px 0 0; box-shadow: var(--shadow-up); display: flex; flex-direction: column; overflow: hidden; }
-.panel.anim { transition: height .38s var(--ease); }
-.panel-head { flex: none; padding: 0 16px 10px; touch-action: none; user-select: none; -webkit-user-select: none; }
-.grab { display: grid; place-items: center; width: 100%; height: 24px; border-radius: 0; }
-.grab span { width: 40px; height: 5px; border-radius: 3px; background: var(--line-2); }
+/* ---------- liquid glass: the tab bar (phones) and the rail (desktop) ---------- */
+:root { --glass: rgba(255, 253, 248, .5); --glass-edge: rgba(255, 255, 255, .75); --glass-hi: rgba(255, 255, 255, .9); --glass-lo: rgba(27, 26, 23, .06);
+  --glass-shadow: 0 1px 2px rgba(27, 26, 23, .06), 0 12px 34px rgba(27, 26, 23, .16); --lens: rgba(255, 255, 255, .72); --bar-h: 64px; }
+:root[data-theme="dark"] { --glass: rgba(40, 37, 34, .5); --glass-edge: rgba(255, 255, 255, .16); --glass-hi: rgba(255, 255, 255, .22); --glass-lo: rgba(0, 0, 0, .3);
+  --glass-shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 14px 36px rgba(0, 0, 0, .5); --lens: rgba(255, 255, 255, .12); }
+.glass { background: var(--glass); -webkit-backdrop-filter: blur(22px) saturate(1.9) brightness(1.04); backdrop-filter: blur(22px) saturate(1.9) brightness(1.04);
+  border: 1px solid var(--glass-edge); box-shadow: inset 0 1px 1px var(--glass-hi), inset 0 -1px 2px var(--glass-lo), var(--glass-shadow); }
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { .glass { background: color-mix(in srgb, var(--paper) 94%, transparent); } }
+.tabbar { position: absolute; z-index: 1200; left: 50%; bottom: calc(10px + var(--safe-b)); transform: translateX(-50%); width: min(360px, calc(100% - 44px)); height: var(--bar-h);
+  display: grid; grid-template-columns: repeat(3, 1fr); padding: 5px; border-radius: 999px; --i: 0; }
+.tabbar button { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; border-radius: 999px; color: var(--ink-2); font-size: 11.5px; font-weight: 650; letter-spacing: .01em; transition: color .2s, transform .2s var(--ease); }
+.tabbar button .ic { width: 23px; height: 23px; stroke-width: 1.85; }
+.tabbar button:active { transform: scale(.94); }
+.tabbar button[aria-selected="true"] { color: var(--accent); }
+.tabbar button:focus-visible { outline-offset: -3px; border-radius: 999px; }
+.seg-thumb { position: absolute; top: 5px; bottom: 5px; left: 5px; width: calc((100% - 10px) / 3); border-radius: 999px; background: var(--lens);
+  box-shadow: inset 0 1px 1px var(--glass-hi), inset 0 -1px 1px var(--glass-lo), 0 2px 10px rgba(27, 26, 23, .08); transform: translateX(calc(var(--i) * 100%)); transition: transform .42s cubic-bezier(.3, 1.35, .4, 1); }
+
+/* ---------- the card: floating over the map, above the tab bar ---------- */
+.panel { position: absolute; z-index: 1100; left: 10px; right: 10px; bottom: calc(var(--safe-b) + var(--bar-h) + 20px); height: 40vh; background: var(--ground); border-radius: 30px;
+  border: 1px solid color-mix(in srgb, var(--line) 70%, transparent); box-shadow: var(--shadow-pop); display: flex; flex-direction: column; overflow: hidden; }
+#app.no-tabs .panel { bottom: calc(10px + var(--safe-b)); }
+.panel.anim { transition: height .42s var(--ease); }
+.panel-head { flex: none; padding: 0 16px 4px; touch-action: none; user-select: none; -webkit-user-select: none; }
+.grab { display: grid; place-items: center; width: 100%; height: 22px; border-radius: 0; }
+.grab span { width: 38px; height: 5px; border-radius: 3px; background: var(--line-2); }
 .grab:focus-visible { outline-offset: -4px; }
-.panel-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 16px calc(28px + var(--safe-b)); }
+.panel-title { display: none; }
+.panel-body { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 14px 22px; }
+.panel[data-detent="card"]:not(.detail) .panel-body { overflow: hidden; }
+.panel[data-detent="card"]:not(.detail) .rest { visibility: hidden; }
+.sum > .group:first-child { margin-top: 2px; }
+.sum .stubs { margin-bottom: 0; }
 
-.seg { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); height: 40px; padding: 3px; border-radius: 12px; background: var(--sunk); --i: 0; }
-.seg button { text-align: center; position: relative; z-index: 1; border-radius: 9px; font-weight: 650; font-size: 14.5px; color: var(--ink-2); transition: color .2s; }
-.seg button[aria-selected="true"] { color: var(--ink); }
-.seg-thumb { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / 3); border-radius: 9px; background: var(--card); box-shadow: 0 1px 2px rgba(27, 26, 23, .1), 0 2px 8px rgba(27, 26, 23, .06); transform: translateX(calc(var(--i) * 100%)); transition: transform .32s var(--ease); }
-.panel.detail .seg { display: none; }
+/* "Pull up for more": a chevron that nudges upward, then disappears once the card is open. */
+.more { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 40px; margin: 10px 0 0; border-radius: 14px; color: var(--ink-3); font-size: 13px; font-weight: 650; }
+.more:hover { color: var(--ink); background: var(--sunk); }
+.more-chev { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--sunk); color: var(--ink-2); animation: nudge 2.4s var(--ease) infinite; }
+.more-chev .ic { stroke-width: 2.2; }
+@keyframes nudge { 0%, 60%, 100% { transform: translateY(0); } 30% { transform: translateY(-4px); } }
+.panel[data-detent="full"] .more { visibility: hidden; height: 0; min-height: 0; margin: 0; overflow: hidden; }
+.rest > :first-child { margin-top: 18px; }
+.rest > .year:first-child > .group, .rest > .group:first-child { margin-top: 18px; }
+
 .panel.detail .panel-head { padding-bottom: 0; }
+
+/* The analytics headline as the card: smaller type, a bigger card. */
+.an-sum .an-hero { grid-template-columns: 1fr 86px; gap: 16px 6px; padding: 22px 20px 20px; border-radius: 22px; }
+.an-sum .an-hero h2 { font-size: 34px; line-height: 1; margin: 12px 0 0; }
+.an-sum .an-hero-orbit { width: 80px; height: 112px; }
+.an-sum .an-hero-orbit::before { inset: 14px -6px; } .an-sum .an-hero-orbit::after { inset: 0 14px; }
+.an-sum .an-hero-orbit span { font-size: 50px; }
+.an-sum .an-hero-orbit small { font-size: 9.5px; max-width: 76px; }
+.an-sum .an-hero-stats { grid-template-columns: 1fr 1fr; gap: 16px 14px; padding-top: 16px; }
+.an-sum .an-hero-stats .an-stat b { font-size: 21px; margin-top: 5px; }
+.an-sum .btn.wide { margin-top: 14px; }
+.an-inline-bar { display: flex; align-items: flex-start; gap: 10px; }
+.an-inline-bar .an-toolbar { flex: 1; min-width: 0; padding-top: 0; }
+.an-inline-bar > .btn { flex: none; margin-top: 2px; }
+.an-inline .an-insights { padding: 20px 4px; }
+.an-inline .an-card { padding: 18px; }
+.an-inline .an-passport { margin-top: 14px; }
 
 /* ---------- boarding pass (the next flight) ---------- */
 .pass-shadow { filter: drop-shadow(0 2px 3px rgba(27, 26, 23, .12)) drop-shadow(0 12px 22px rgba(27, 26, 23, .16)); margin: 6px 0 6px; }
@@ -705,19 +752,35 @@ body.pp-open #app { visibility: hidden; }
 .friend-alerts .set-row { padding: 12px 0; }
 .people .av, .person .av { background: var(--friend); color: var(--card); }
 
-/* ---------- desktop: a left panel over the map ---------- */
+/* ---------- desktop: a glass rail of tabs on the left, the card beside it ---------- */
 @media (min-width: 900px) {
   #app { --panel-h: 0px; }
   .topbar { padding: 16px 20px 0; }
-  .panel { top: 76px; left: 16px; right: auto; bottom: 16px; width: 404px; height: auto !important; border-radius: 22px; box-shadow: var(--shadow-pop); }
-  .panel-head { padding-top: 14px; }
+  .tabbar { left: 16px; top: 76px; bottom: auto; transform: none; width: 84px; height: auto; grid-template-columns: 1fr; grid-auto-rows: 72px; padding: 6px; border-radius: 32px; }
+  .tabbar button { font-size: 12px; gap: 5px; border-radius: 26px; }
+  .tabbar button:focus-visible { border-radius: 26px; }
+  .tabbar button:hover:not([aria-selected="true"]) { color: var(--ink); }
+  .seg-thumb { top: 6px; left: 6px; right: 6px; bottom: auto; width: auto; height: 72px; border-radius: 26px; transform: translateY(calc(var(--i) * 100%)); }
+  .panel { top: 76px; left: 112px; right: auto; bottom: auto; width: 404px; border-radius: 26px; }
+  #app.no-tabs .panel { left: 16px; bottom: auto; }
+  .panel-head { padding: 16px 14px 8px 20px; touch-action: auto; }
   .grab { display: none; }
+  .panel-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; }
+  .panel-title h2 { margin: 0; font: 700 23px/1 var(--display); letter-spacing: -.03em; }
+  .panel-title .round.sm { width: 36px; height: 36px; }
+  #sizeBtn .ic { transition: transform .3s var(--ease); }
+  #sizeBtn.flip .ic { transform: rotate(180deg); }
+  .panel.detail .panel-title { display: none; }
+  .panel.detail .panel-head { padding: 10px 0 0; }
+  .panel-body { padding: 2px 16px 20px; }
+  .more-chev { animation-name: nudge-d; }
   .map-ctrls { right: 20px; bottom: 28px; }
   #app .leaflet-bottom { bottom: 0; }
   .toast { top: auto; bottom: 30px; }
   .toast { transform: translateX(-50%) translateY(8px); }
   .toast.show { transform: translateX(-50%); }
 }
+@keyframes nudge-d { 0%, 60%, 100% { transform: translateY(0); } 30% { transform: translateY(3px); } }
 @media (min-width: 1300px) { .panel { width: 440px; } }
 
 @media (prefers-reduced-motion: reduce) {

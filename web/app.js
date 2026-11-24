@@ -1,4 +1,4 @@
-/* FlightView app: the map, the flight panel (Upcoming, Past, Passport), flight detail, adding and importing flights,
+/* FlightView app: the map, the flight card and glass tab bar (Upcoming, Past, Analytics), flight detail, adding and importing flights,
    the passport, settings, live status and the shared-flight page. Shell helpers come from shell.js. */
 
 /* ================= geometry ================= */
@@ -268,43 +268,94 @@ function fitView(animate = true) {
 }
 const safeTop = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sat')) || 0;
 
-/* ================= panel (bottom sheet on phones, left panel on desktop) ================= */
-const DETENTS = ['peek', 'half', 'full'];
-let detent = 'half';
-const panelHeights = () => { const H = innerHeight - safeTop(); return { peek: Math.min(196, H * .32), half: Math.round(H * .5), full: H - 66 }; };
-const panelShown = () => (desktop() ? 0 : $('#panel').getBoundingClientRect().height);
+/* ================= panel: a card over the map, above a glass tab bar (phones) or beside a glass rail (desktop) =================
+   The card opens compact ("card": the next flight, the latest flights, or the analytics headline) and pulls up to "full"
+   to scroll through everything. A flight's detail adds a half-height stop. */
+const TABS = ['up', 'past', 'passport'], TAB_NAMES = { up: 'Upcoming', past: 'Past', passport: 'Analytics' };
+let detent = 'card', CARD_H = 0, HAS_MORE = false;
+const panelBottom = () => parseFloat(getComputedStyle($('#panel')).bottom) || 0;
+const panelTop = () => (desktop() ? $('#panel').offsetTop : 66 + safeTop());
+const panelHeights = () => {
+  const full = Math.max(160, innerHeight - panelTop() - (desktop() ? 16 : panelBottom()));
+  return { card: Math.min(full, DETAIL ? Math.min(196, full * .4) : CARD_H || full * .45), half: Math.round(Math.min(full, innerHeight * .5)), full };
+};
+const detents = () => (DETAIL ? (desktop() ? ['full'] : ['card', 'half', 'full']) : HAS_MORE ? ['card', 'full'] : ['card']);
+const panelShown = () => (desktop() ? 0 : innerHeight - $('#panel').getBoundingClientRect().top);
 function setDetent(d, anim = true) {
+  if (!detents().includes(d)) d = detents()[0];
   detent = d; const p = $('#panel'); p.dataset.detent = d;
-  if (desktop()) { p.style.height = ''; return; }
-  p.classList.toggle('anim', anim); p.style.height = panelHeights()[d] + 'px';
-  $('#app').style.setProperty('--panel-h', panelHeights()[d] + 'px');
+  const h = panelHeights()[d];
+  p.classList.toggle('anim', anim); p.style.height = h + 'px';
+  $('#app').style.setProperty('--panel-h', (desktop() ? 0 : h + panelBottom()) + 'px');
+  const big = d === 'full', sb = $('#sizeBtn');
+  sb.hidden = !!DETAIL || !HAS_MORE; sb.classList.toggle('flip', big);
+  sb.setAttribute('aria-label', big ? 'Show less' : 'Show everything'); sb.setAttribute('aria-expanded', big);
+  $('#grab').setAttribute('aria-expanded', big);
+}
+/* After the body is drawn: measure the compact card (everything above the "pull up" hint) and settle on a stop. */
+function fitCard(d = detent, anim = true) {
+  const body = $('#panelBody'), more = body.querySelector('.more');
+  HAS_MORE = !DETAIL && !!more;
+  const headH = $('#panelHead').offsetHeight;
+  if (!DETAIL) CARD_H = Math.ceil(headH + (more ? more.offsetTop + more.offsetHeight + 10 : body.scrollHeight + 4));
+  setDetent(d, anim);
+}
+function snapPanel(h, vy) {
+  const list = detents(), hs = panelHeights();
+  let best = list.reduce((a, d) => (Math.abs(hs[d] - h) < Math.abs(hs[a] - h) ? d : a), list[0]);
+  if (Math.abs(vy) > .5) { const i = list.indexOf(best); best = list[Math.max(0, Math.min(list.length - 1, i + (vy < 0 ? 1 : -1)))]; }
+  setDetent(best);
+  if (best === 'card' && !DETAIL) $('#panelBody').scrollTop = 0;
 }
 function initPanel() {
-  const p = $('#panel'), head = $('#panelHead');
-  setDetent(desktop() ? 'full' : 'half', false);
-  addEventListener('resize', () => { setDetent(detent, false); });
+  const p = $('#panel'), head = $('#panelHead'), body = $('#panelBody');
+  setDetent(DETAIL && desktop() ? 'full' : 'card', false);
+  addEventListener('resize', () => { if (DETAIL) setDetent(detent, false); else fitCard(detent, false); });
   $('#seg').onclick = e => { const b = e.target.closest('[data-tab]'); if (b) setTab(b.dataset.tab); };
-  $('#seg').onkeydown = e => { if (!/Arrow(Left|Right)/.test(e.key)) return; const tabs = ['up', 'past', 'passport'], i = (tabs.indexOf(TAB) + (e.key === 'ArrowRight' ? 1 : 2)) % 3; setTab(tabs[i]); $(`#seg [data-tab="${tabs[i]}"]`).focus(); };
-  $('#grab').onclick = () => { if (grab.moved) return; setDetent(detent === 'peek' ? 'half' : detent === 'half' ? 'full' : 'peek'); };
-  $('#grab').onkeydown = e => { const i = DETENTS.indexOf(detent); if (e.key === 'ArrowUp' && i < 2) { e.preventDefault(); setDetent(DETENTS[i + 1]); } if (e.key === 'ArrowDown' && i > 0) { e.preventDefault(); setDetent(DETENTS[i - 1]); } };
-  // Drag the panel by its head between peek, half and full.
+  $('#seg').onkeydown = e => {
+    if (!/Arrow(Left|Right|Up|Down)/.test(e.key)) return; e.preventDefault();
+    const i = (TABS.indexOf(TAB) + (/Right|Down/.test(e.key) ? 1 : 2)) % 3; setTab(TABS[i]); $(`#seg [data-tab="${TABS[i]}"]`).focus();
+  };
+  const step = dir => { const l = detents(), i = l.indexOf(detent); setDetent(l[Math.max(0, Math.min(l.length - 1, i + dir))]); };
+  $('#grab').onclick = () => { if (grab.moved) return; const l = detents(), i = l.indexOf(detent); setDetent(i === l.length - 1 ? l[0] : l[i + 1]); if (detent === 'card' && !DETAIL) body.scrollTop = 0; };
+  $('#grab').onkeydown = e => { if (e.key === 'ArrowUp') { e.preventDefault(); step(1); } if (e.key === 'ArrowDown') { e.preventDefault(); step(-1); } };
+  $('#sizeBtn').onclick = () => { setDetent(detent === 'full' ? 'card' : 'full'); if (detent === 'card') body.scrollTop = 0; };
+  // Drag the card by its head (mouse or touch) between its stops.
   const grab = { y: 0, h: 0, on: false, moved: false, t: 0, vy: 0 };
-  head.addEventListener('pointerdown', e => { if (desktop() || e.button) return; grab.on = true; grab.moved = false; grab.y = e.clientY; grab.h = p.getBoundingClientRect().height; grab.t = e.timeStamp; grab.vy = 0; });
+  const dragTo = (h, dy, t0, t) => { const hs = panelHeights(); p.style.height = Math.max(hs.card - 60, Math.min(hs.full, h)) + 'px'; grab.vy = dy / Math.max(1, t - t0); };
+  head.addEventListener('pointerdown', e => { if (desktop() || e.button || e.target.closest('#sizeBtn')) return; grab.on = true; grab.moved = false; grab.y = e.clientY; grab.h = p.getBoundingClientRect().height; grab.t = e.timeStamp; grab.vy = 0; });
   addEventListener('pointermove', e => {
     if (!grab.on) return; const dy = e.clientY - grab.y;
     if (!grab.moved && Math.abs(dy) < 6) return;
-    if (!grab.moved) { grab.moved = true; head.setPointerCapture?.(e.pointerId); p.classList.remove('anim'); }
-    const hs = panelHeights(); p.style.height = Math.max(hs.peek - 40, Math.min(hs.full, grab.h - dy)) + 'px';
-    grab.vy = dy / Math.max(1, e.timeStamp - grab.t);
+    if (!grab.moved) { grab.moved = true; head.setPointerCapture?.(e.pointerId); p.classList.toggle('anim', false); }
+    dragTo(grab.h - dy, dy, grab.t, e.timeStamp);
   });
   addEventListener('pointerup', () => {
     if (!grab.on) return; grab.on = false; if (!grab.moved) return;
-    const h = p.getBoundingClientRect().height, hs = panelHeights();
-    let best = DETENTS.reduce((a, d) => (Math.abs(hs[d] - h) < Math.abs(hs[a] - h) ? d : a), 'half');
-    if (Math.abs(grab.vy) > .6) { const i = DETENTS.indexOf(best); best = DETENTS[Math.max(0, Math.min(2, i + (grab.vy < 0 ? 1 : -1)))]; }
-    setDetent(best); setTimeout(() => { grab.moved = false; }, 50);
+    snapPanel(p.getBoundingClientRect().height, grab.vy); setTimeout(() => { grab.moved = false; }, 50);
   });
-  $('#panelBody').addEventListener('click', onPanelClick);
+  // On a phone the whole compact card pulls up, and pulling down from the top of the full list puts it back.
+  const tg = { on: false, drag: false, y: 0, h: 0, t: 0, top: 0 };
+  body.addEventListener('touchstart', e => {
+    if (desktop() || e.touches.length > 1) { tg.on = false; return; }
+    Object.assign(tg, { on: true, drag: false, y: e.touches[0].clientY, h: p.getBoundingClientRect().height, t: e.timeStamp, top: body.scrollTop });
+  }, { passive: true });
+  body.addEventListener('touchmove', e => {
+    if (!tg.on) return; const y = e.touches[0].clientY, dy = y - tg.y;
+    if (!tg.drag) {
+      if (Math.abs(dy) < 6) return;
+      const compact = !DETAIL && detent === 'card', pullDown = dy > 0 && tg.top <= 0 && body.scrollTop <= 0 && detent !== detents()[0];
+      if ((!compact && !pullDown) || e.target.closest('input, select, textarea')) { tg.on = false; return; }
+      Object.assign(tg, { drag: true, y, t: e.timeStamp, h: p.getBoundingClientRect().height }); p.classList.toggle('anim', false);
+      e.preventDefault(); return;
+    }
+    e.preventDefault(); dragTo(tg.h - dy, dy, tg.t, e.timeStamp);
+  }, { passive: false });
+  const endTouch = () => { if (!tg.on) return; tg.on = false; if (tg.drag) snapPanel(p.getBoundingClientRect().height, grab.vy); };
+  body.addEventListener('touchend', endTouch); body.addEventListener('touchcancel', endTouch);
+  // With a mouse or trackpad, scrolling down on the compact card opens it up.
+  body.addEventListener('wheel', e => { if (!DETAIL && detent === 'card' && HAS_MORE && e.deltaY > 2) { e.preventDefault(); setDetent('full'); } }, { passive: false });
+  body.addEventListener('click', onPanelClick);
   $('#addBtn').onclick = () => addFlightSheet();
   $('#meBtn').onclick = settingsSheet;
   $('#fitBtn').onclick = () => { if (DETAIL) closeDetail(); else fitView(); };
@@ -312,22 +363,28 @@ function initPanel() {
   syncSeg();
 }
 function syncSeg() {
-  const tabs = ['up', 'past', 'passport'];
   $$('#seg [data-tab]').forEach(b => { const on = b.dataset.tab === TAB; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; });
-  $('#seg').style.setProperty('--i', tabs.indexOf(TAB));
+  $('#seg').style.setProperty('--i', TABS.indexOf(TAB));
+  $('#panelTitle').textContent = TAB_NAMES[TAB] || '';
 }
 function setTab(t) {
-  if (t === TAB && !DETAIL) { if (t === 'passport') openPassport(); return; }
-  TAB = t; LS.set('fv:tab', t); DETAIL = null; syncSeg(); $('#panel').classList.remove('detail');
+  if (t === TAB && !DETAIL) {
+    // Tapping the open tab again: on desktop Analytics reopens the full dashboard; elsewhere it opens or closes the card.
+    if (t === 'passport' && desktop()) return openPassport();
+    $('#panelBody').scrollTop = 0; return setDetent(detent === 'card' && HAS_MORE ? 'full' : 'card');
+  }
+  TAB = t; LS.set('fv:tab', t); DETAIL = null; syncSeg(); $('#panel').classList.toggle('detail', false);
   if (history.state?.flight) history.replaceState(null, '', BASE + location.search.replace(/[?&]flight=[^&]*/, '').replace(/^&/, '?'));
-  render(); fitView(); $('#panelBody').scrollTop = 0;
+  $('#panelBody').scrollTop = 0; detent = 'card';
+  render(); fitView();
+  if (t === 'passport' && desktop()) openPassport();
 }
 function onPanelClick(e) {
   const o = e.target.closest('[data-open]'); if (o) return openDetail(o.dataset.open);
   const a = e.target.closest('[data-act]'); if (!a) return;
   const act = a.dataset.act, f = FLIGHTS.find(x => x.id === DETAIL);
   if (SOCIAL_ACTS[act]) return SOCIAL_ACTS[act](a);
-  ({ add: () => addFlightSheet(), csv: () => importCSV(), tripbook: () => importTripBook(), passport: () => openPassport(),
+  ({ expand: () => setDetent('full'), add: () => addFlightSheet(), csv: () => importCSV(), tripbook: () => importTripBook(), passport: () => openPassport(),
     back: () => closeDetail(), refresh: () => refreshFlight(f, true), share: () => shareFlight(f), ics: () => exportICS(f),
     edit: () => flightForm(f), del: () => deleteFlight(f), unshare: () => unshareFlight(f), airport: () => airportSheet(f, a.dataset.side) })[act]?.();
 }
@@ -384,36 +441,47 @@ function emptyState(kind) {
       <button class="btn black wide" data-act="add">${ic('plus')}Add a past flight</button>
       <div class="empty-links"><button class="link" data-act="csv">Import a CSV</button></div></div>`;
 }
+/* The "pull up for more" hint under the compact card; on desktop it is a button that opens the card. */
+const moreHint = text => { if (desktop()) text = text.replace(/^Pull up for/, 'Show');
+  return `<button type="button" class="more" data-act="expand"><span class="more-chev" aria-hidden="true">${ic(desktop() ? 'chev-d' : 'chev-u', 'sm')}</span><span>${esc(text)}</span></button>`; };
+const RECENT = 3;
 function renderTab() {
-  const body = $('#panelBody'); $('#panel').classList.remove('detail');
+  const body = $('#panelBody'); $('#panel').classList.toggle('detail', false);
   const t = now();
   if (TAB === 'up') {
     const up = FLIGHTS.filter(f => isUpcoming(f, t)), top = requestsHTML(), friends = friendsSection(t);
-    if (!up.length) { body.innerHTML = top + emptyState('up') + friends; return; }
+    if (!up.length) { body.innerHTML = `<div class="sum">${top}${emptyState('up')}</div>${moreHint("Pull up for friends' flights")}<div class="rest">${friends}</div>`; return fitCard(); }
     const conn = new Map(connections().map(c => [c.a.id, c]));
-    const [next, ...rest] = up; let html = heroPass(next) + (conn.has(next.id) ? connStrip(conn.get(next.id)) : ''), month = '';
+    const [next, ...rest] = up; let html = '', month = '';
     for (const f of rest) {
       const m = fmtDate(depT(f), f.from?.tz, { month: 'long', year: 'numeric' });
       if (m !== month) { html += `${month ? '</div>' : ''}<h3 class="group">${esc(m)}</h3><div class="stubs">`; month = m; }
       html += stub(f) + (conn.has(f.id) ? connStrip(conn.get(f.id)) : '');
     }
     if (month) html += '</div>';
-    body.innerHTML = top + html + `<p class="panel-foot">${up.length} upcoming ${up.length === 1 ? 'flight' : 'flights'}</p>` + friends;
+    const n = up.length, hint = rest.length ? `Pull up for all ${n} upcoming flights` : "Pull up for friends' flights";
+    body.innerHTML = `<div class="sum">${top}${heroPass(next)}${conn.has(next.id) ? connStrip(conn.get(next.id)) : ''}</div>${moreHint(hint)}
+      <div class="rest">${html}<p class="panel-foot">${n} upcoming ${n === 1 ? 'flight' : 'flights'}</p>${friends}</div>`;
   } else if (TAB === 'past') {
     const past = FLIGHTS.filter(f => !isUpcoming(f, t)).reverse();
-    if (!past.length) { body.innerHTML = emptyState('past'); return; }
-    const years = new Map(); for (const f of past) { const y = localParts(depT(f), f.from?.tz).date.slice(0, 4); if (!years.has(y)) years.set(y, []); years.get(y).push(f); }
-    body.innerHTML = [...years].map(([y, fl]) => { const ok = fl.filter(f => !cancelled(f)), km = ok.reduce((s, f) => s + distOf(f), 0);
-      return `<section class="year"><h3 class="group"><span>${y}</span><small>${ok.length} ${ok.length === 1 ? 'flight' : 'flights'} · ${fmtDist(km) || '0 ' + unit()}</small></h3><div class="stubs">${fl.map(f => stub(f, true)).join('')}</div></section>`; }).join('');
-  } else body.innerHTML = passportPreview();
+    if (!past.length) { body.innerHTML = `<div class="sum">${emptyState('past')}</div>`; return fitCard(); }
+    const recent = past.slice(0, RECENT), older = past.slice(RECENT);
+    const years = new Map(); for (const f of past) { const y = localParts(depT(f), f.from?.tz).date.slice(0, 4); if (!years.has(y)) years.set(y, { all: [], shown: [] }); years.get(y).all.push(f); }
+    for (const f of older) years.get(localParts(depT(f), f.from?.tz).date.slice(0, 4)).shown.push(f);
+    const ok = past.filter(f => !cancelled(f));
+    body.innerHTML = `<div class="sum"><h3 class="group"><span>Recent flights</span><small>${ok.length} flown · ${fmtDist(ok.reduce((s, f) => s + distOf(f), 0)) || '0 ' + unit()}</small></h3><div class="stubs">${recent.map(f => stub(f, true)).join('')}</div></div>
+      ${older.length ? moreHint(`Pull up for all ${past.length} past flights`) : ''}
+      <div class="rest">${[...years].filter(([, v]) => v.shown.length).map(([y, v]) => { const fl = v.all.filter(f => !cancelled(f)), km = fl.reduce((s, f) => s + distOf(f), 0);
+        return `<section class="year"><h3 class="group"><span>${y}</span><small>${fl.length} ${fl.length === 1 ? 'flight' : 'flights'} · ${fmtDist(km) || '0 ' + unit()}</small></h3><div class="stubs">${v.shown.map(f => stub(f, true)).join('')}</div></section>`; }).join('')}</div>`;
+  } else renderAnalyticsCard(body);
+  fitCard();
 }
 
 /* ================= flight detail ================= */
 function openDetail(id, { replace, fromPop } = {}) {
   DETAIL = id; $('#panel').classList.add('detail');
   if (!fromPop && !SHARED) { const u = BASE + '?flight=' + encodeURIComponent(id); replace || history.state?.flight ? history.replaceState({ flight: id }, '', u) : history.pushState({ flight: id }, '', u); }
-  if (!desktop() && detent === 'peek') setDetent('half');
-  renderDetail(); drawMap(); fitView(); $('#panelBody').scrollTop = 0;
+  renderDetail(); setDetent(desktop() ? 'full' : 'half'); drawMap(); fitView(); $('#panelBody').scrollTop = 0;
   const f = FLIGHTS.find(x => x.id === id);
   if (f && !SHARED && active(f) && now() - (LAST_REFRESH[id] || 0) > 60000) refreshFlight(f);
   if (f && !SHARED) { loadInbound(f); loadWeather(f); }
@@ -422,7 +490,7 @@ function openDetail(id, { replace, fromPop } = {}) {
 function closeDetail({ fromPop } = {}) {
   DETAIL = null; $('#panel').classList.remove('detail');
   if (!fromPop && history.state?.flight) history.back();
-  renderTab(); drawMap(); fitView();
+  detent = 'card'; $('#panelBody').scrollTop = 0; renderTab(); drawMap(); fitView();
 }
 function timeBlock(f, side) {
   const dep = side === 'dep', ap = dep ? f.from : f.to, tz = ap?.tz;
@@ -1108,11 +1176,6 @@ const pct = n => n == null ? '—' : `${Math.round(n)}%`;
 const analyticsValue = (s, metric) => metric === 'km' ? fmtDist(s.km) || `0 ${unit()}` : metric === 'minutes' ? dur(s.minutes, true) || '0 min' : `${fmtNum(s.count)} ${s.count === 1 ? 'flight' : 'flights'}`;
 const analyticsMetric = metric => ({ count: 'Flights', km: 'Distance', minutes: 'Flight time' }[metric]);
 const analyticsStat = (value, label, note = '') => `<div class="an-stat"><small>${esc(label)}</small><b>${esc(value)}</b>${note ? `<span>${esc(note)}</span>` : ''}</div>`;
-function passportPreview() {
-  const rows = analyticsRows(), s = FlightAnalytics.summarize(rows);
-  return `<div class="pp-preview"><div class="an-preview"><span class="mono-cap">Your flight analytics</span><h2>A little perspective<br>on every departure.</h2><div class="an-preview-stats">${analyticsStat(fmtNum(s.count), 'Flights flown')}${analyticsStat(fmtDist(s.km) || '—', 'Distance')}${analyticsStat(String(s.routes), 'Routes')}${analyticsStat(pct(s.onTime), 'On-time arrivals', `${s.measured} recorded`)}</div></div>
-    <p class="sheet-text">Discover your travel rhythm, compare airlines, and get to know the routes you return to.</p><button class="btn black wide" data-act="passport">${ic('globe')}Explore analytics</button></div>`;
-}
 let PP_YEAR = '';
 const AN = { dimension: 'airline', metric: 'count', route: '', routeSort: 'count', search: '' };
 function analyticsActivity(rows, year) {
@@ -1166,38 +1229,66 @@ function drawAnalyticsRoutes(rows) {
   root.innerHTML = list.length ? list.map(r => `<button class="an-route-row" data-an-route="${esc(r.key)}" aria-pressed="${r.key === AN.route}"><span><b>${esc(r.key.split('~').join(' ⇄ '))}</b><small>${r.count} flights · ${esc(fmtDist(r.km) || 'Distance unknown')}</small></span><span>${esc(analyticsValue(r, AN.routeSort))}${ic('chev-r', 'sm')}</span></button>`).join('') : '<p class="an-caption an-no-route">No matching routes. Try an airport code or city.</p>';
   detail.innerHTML = routeDetail(list.find(r => r.key === AN.route));
 }
-function openPassport(year = PP_YEAR) {
-  PP_YEAR = year; const el = $('#passport'); el.hidden = false; document.body.classList.add('pp-open'); $('#app').inert = true;
+/* The dashboard's pieces, shared by the full-screen view (desktop) and the Analytics card (phones). */
+function analyticsParts(year) {
   const all = analyticsRows(), rows = all.filter(r => !year || r.year === year), s = FlightAnalytics.summarize(rows), ys = [...new Set(all.map(r => r.year))].sort().reverse();
   AN_TOTAL = s.count;
   const returning = s.count - s.routes, topRoute = FlightAnalytics.routes(rows)[0];
-  el.innerHTML = `<div class="pp-wrap an-wrap"><header class="pp-bar"><button class="round" data-pp="close" aria-label="Close analytics">${ic('x')}</button><h1>Analytics</h1><span class="grow"></span>${s.count ? `<button class="btn sm" data-pp="share">${ic('share', 'sm')}Share</button>` : ''}</header>
-    <div class="an-toolbar"><nav class="years" aria-label="Analytics year">${['', ...ys].map(y => `<button class="year-chip" data-year="${y}" aria-pressed="${y === year}">${y || 'All time'}</button>`).join('')}</nav><div class="an-metrics" role="group" aria-label="Chart measure">${['count', 'km', 'minutes'].map(m => `<button data-an-metric="${m}" aria-pressed="${AN.metric === m}">${analyticsMetric(m)}</button>`).join('')}</div></div>
-    ${s.count ? `<section class="an-hero"><div><span class="mono-cap">FlightView / ${esc(year || 'Your flying history')}</span><h2>You've flown ${fmtNum(s.routes)} ${s.routes === 1 ? 'route' : 'routes'} across ${s.countries} ${s.countries === 1 ? 'country' : 'countries'}.</h2></div><div class="an-hero-orbit" aria-hidden="true"><span>↗</span><small>${(s.km / AROUND_KM).toFixed(1)}× AROUND EARTH</small></div><div class="an-hero-stats">${analyticsStat(fmtNum(s.count), 'Flights flown')}${analyticsStat(fmtDist(s.km) || '—', 'Distance')}${analyticsStat(s.timed ? dur(s.minutes, true) : '—', 'Flight time', `${s.actualTimed} actual`)}${analyticsStat(String(s.airports), 'Airports', `${s.countries} countries · ${s.routes} routes`)}</div></section>
-    <div class="an-insights"><div><small>Your familiar skies</small><b>${pct(s.repeatShare)}</b><span>${returning} repeat journeys beyond the first on each route</span></div><div><small>Your typical flight</small><b>${s.avgMinutes == null ? '—' : dur(s.avgMinutes, true)}</b><span>${s.avgKm == null ? 'Distance not recorded' : fmtDist(s.avgKm) + ' average distance'}</span></div><div><small>Your most-flown connection</small><b>${esc(topRoute.key.split('~').join(' ⇄ '))}</b><span>${topRoute.count} flights · ${pct(topRoute.count / s.count * 100)} of this period</span></div></div>
+  const toolbar = `<div class="an-toolbar"><nav class="years" aria-label="Analytics year">${['', ...ys].map(y => `<button class="year-chip" data-year="${y}" aria-pressed="${y === year}">${y || 'All time'}</button>`).join('')}</nav><div class="an-metrics" role="group" aria-label="Chart measure">${['count', 'km', 'minutes'].map(m => `<button data-an-metric="${m}" aria-pressed="${AN.metric === m}">${analyticsMetric(m)}</button>`).join('')}</div></div>`;
+  if (!s.count) return { rows, s, toolbar, hero: '', rest: '', empty: `<div class="empty an-empty"><span class="mono-cap">Your flying history</span><h2>Every flight adds perspective.</h2><p>${year ? `No completed flights in ${esc(year)}.` : 'Add a past flight or import your history to discover your travel patterns, favourite routes and arrival reliability.'}</p><button class="btn black" data-pp="add">${ic('plus')}Add a past flight</button></div>` };
+  const hero = `<section class="an-hero"><div><span class="mono-cap">FlightView / ${esc(year || 'Your flying history')}</span><h2>You've flown ${fmtNum(s.routes)} ${s.routes === 1 ? 'route' : 'routes'} across ${s.countries} ${s.countries === 1 ? 'country' : 'countries'}.</h2></div><div class="an-hero-orbit" aria-hidden="true"><span>↗</span><small>${(s.km / AROUND_KM).toFixed(1)}× AROUND EARTH</small></div><div class="an-hero-stats">${analyticsStat(fmtNum(s.count), 'Flights flown')}${analyticsStat(fmtDist(s.km) || '—', 'Distance')}${analyticsStat(s.timed ? dur(s.minutes, true) : '—', 'Flight time', `${s.actualTimed} actual`)}${analyticsStat(String(s.airports), 'Airports', `${s.countries} countries · ${s.routes} routes`)}</div></section>`;
+  const rest = `<div class="an-insights"><div><small>Your familiar skies</small><b>${pct(s.repeatShare)}</b><span>${returning} repeat journeys beyond the first on each route</span></div><div><small>Your typical flight</small><b>${s.avgMinutes == null ? '—' : dur(s.avgMinutes, true)}</b><span>${s.avgKm == null ? 'Distance not recorded' : fmtDist(s.avgKm) + ' average distance'}</span></div><div><small>Your most-flown connection</small><b>${esc(topRoute.key.split('~').join(' ⇄ '))}</b><span>${topRoute.count} flights · ${pct(topRoute.count / s.count * 100)} of this period</span></div></div>
     <div class="an-grid">${analyticsActivity(rows, year)}${analyticsBreakdown(rows)}${analyticsPatterns(rows, s)}${analyticsReliability(rows, s)}</div>
     <section class="an-card an-explorer"><div class="an-section-head"><div><h2>Route details</h2><p class="an-caption">Choose a route to compare directions and revisit each flight.</p></div><label class="an-control"><span>Sort routes</span><select id="anRouteSort">${['count', 'km', 'minutes'].map(m => `<option value="${m}" ${AN.routeSort === m ? 'selected' : ''}>${analyticsMetric(m)}</option>`).join('')}</select></label></div><div class="an-route-layout"><div class="an-route-browser"><label class="an-control"><span>Find a route</span><input id="anRouteSearch" type="search" placeholder="Airport code or city" value="${esc(AN.search)}"></label><div id="anRouteList" class="an-route-list" aria-label="Routes"></div></div><div id="anRouteDetail" class="an-route-detail" aria-live="polite"></div></div></section>
     <details class="an-passport"><summary>${ic('passport')}Your passport <span>${s.countries} country stamps</span>${ic('chev-r', 'sm')}</summary><div class="an-passport-content">${identityPage(stats(year), year)}<div class="stamps-page"><div class="stamps">${[...stats(year).firsts].map(([c, v]) => stamp(c, v)).join('')}</div></div></div></details>
-    <p class="an-method">About these numbers: completed personal flights only; cancelled, upcoming and friends’ flights are excluded. Routes combine both directions. Distance is great-circle distance. Flight time uses actual departure-to-arrival times, then scheduled or logged duration; it includes ground time. On-time means arrival less than 15 minutes late, using actual arrivals only. Missing data is excluded from averages and shown as unknown in breakdowns.</p>`
-    : `<div class="empty an-empty"><span class="mono-cap">Your flying history</span><h2>Every flight adds perspective.</h2><p>${year ? `No completed flights in ${esc(year)}.` : 'Add a past flight or import your history to discover your travel patterns, favourite routes and arrival reliability.'}</p><button class="btn black" data-pp="add">${ic('plus')}Add a past flight</button></div>`}</div>`;
-  if (s.count) drawAnalyticsRoutes(rows);
+    <p class="an-method">About these numbers: completed personal flights only; cancelled, upcoming and friends’ flights are excluded. Routes combine both directions. Distance is great-circle distance. Flight time uses actual departure-to-arrival times, then scheduled or logged duration; it includes ground time. On-time means arrival less than 15 minutes late, using actual arrivals only. Missing data is excluded from averages and shown as unknown in breakdowns.</p>`;
+  return { rows, s, toolbar, hero, rest, empty: '' };
+}
+/* Year, measure, breakdown, route and flight controls. redraw(year) draws the dashboard again in place. */
+function bindAnalytics(el, year, rows, redraw, leave) {
   el.onclick = e => {
-    const y = e.target.closest('[data-year]'); if (y) { openPassport(y.dataset.year); el.querySelector(`[data-year="${y.dataset.year}"]`)?.focus(); return; }
-    const metric = e.target.closest('[data-an-metric]'); if (metric) { AN.metric = metric.dataset.anMetric; openPassport(year); el.querySelector(`[data-an-metric="${AN.metric}"]`)?.focus(); return; }
-    const route = e.target.closest('[data-an-route]'); if (route) { AN.route = route.dataset.anRoute; drawAnalyticsRoutes(rows); el.querySelector(`[data-an-route="${CSS.escape(AN.route)}"]`)?.focus(); if (innerWidth <= 760) $('#anRouteDetail').scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
-    const flight = e.target.closest('[data-an-flight]'); if (flight) { closePassport(); openDetail(flight.dataset.anFlight); return; }
+    const y = e.target.closest('[data-year]'); if (y) { redraw(y.dataset.year); el.querySelector(`[data-year="${y.dataset.year}"]`)?.focus({ preventScroll: true }); return; }
+    const metric = e.target.closest('[data-an-metric]'); if (metric) { AN.metric = metric.dataset.anMetric; redraw(year); el.querySelector(`[data-an-metric="${AN.metric}"]`)?.focus({ preventScroll: true }); return; }
+    const route = e.target.closest('[data-an-route]'); if (route) { AN.route = route.dataset.anRoute; drawAnalyticsRoutes(rows); el.querySelector(`[data-an-route="${CSS.escape(AN.route)}"]`)?.focus({ preventScroll: true }); if (innerWidth <= 760) $('#anRouteDetail').scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+    const flight = e.target.closest('[data-an-flight]'); if (flight) { leave(); openDetail(flight.dataset.anFlight); return; }
     const a = e.target.closest('[data-pp]')?.dataset.pp;
-    if (a === 'close') closePassport(); if (a === 'share') sharePassport(year); if (a === 'add') { closePassport(); addFlightSheet(); }
+    if (a === 'close') closePassport(); if (a === 'share') sharePassport(year); if (a === 'add') { leave(); addFlightSheet(); }
   };
-  el.onchange = e => { if (e.target.id === 'anDimension') { AN.dimension = e.target.value; openPassport(year); $('#anDimension')?.focus(); } if (e.target.id === 'anRouteSort') { AN.routeSort = e.target.value; drawAnalyticsRoutes(rows); } };
+  el.onchange = e => { if (e.target.id === 'anDimension') { AN.dimension = e.target.value; redraw(year); $('#anDimension')?.focus({ preventScroll: true }); } if (e.target.id === 'anRouteSort') { AN.routeSort = e.target.value; drawAnalyticsRoutes(rows); } };
   el.oninput = e => { if (e.target.id === 'anRouteSearch') { AN.search = e.target.value; drawAnalyticsRoutes(rows); } };
+}
+/* The Analytics card: the headline up front. On phones the whole dashboard follows when the card is pulled up;
+   on desktop the full-screen dashboard opens instead, and the card offers to open it again. */
+function renderAnalyticsCard(body, year = PP_YEAR) {
+  PP_YEAR = year;
+  const { rows, s, toolbar, hero, rest, empty } = analyticsParts(year);
+  if (desktop()) {
+    body.innerHTML = `<div class="sum an-sum">${hero || empty}${s.count ? `<button class="btn black wide" data-act="passport">${ic('chart')}Open full analytics</button>` : ''}</div>`;
+    return;
+  }
+  body.innerHTML = `<div class="an-inline" id="anInline">${s.count ? `<div class="sum an-sum">${hero}</div>${moreHint('Pull up for all your analytics')}
+    <div class="rest"><div class="an-inline-bar">${toolbar}<button class="btn sm" data-pp="share">${ic('share', 'sm')}Share</button></div>${rest}</div>` : `<div class="sum">${toolbar}${empty}</div>`}</div>`;
+  if (s.count) drawAnalyticsRoutes(rows);
+  bindAnalytics($('#anInline'), year, rows, y => { const top = body.scrollTop; renderAnalyticsCard(body, y); fitCard(); body.scrollTop = top; }, () => {});
+}
+function openPassport(year = PP_YEAR) {
+  PP_YEAR = year; const el = $('#passport'); el.hidden = false; document.body.classList.add('pp-open'); $('#app').inert = true;
+  const { rows, s, toolbar, hero, rest, empty } = analyticsParts(year);
+  el.innerHTML = `<div class="pp-wrap an-wrap"><header class="pp-bar"><button class="round" data-pp="close" aria-label="Close analytics">${ic('x')}</button><h1>Analytics</h1><span class="grow"></span>${s.count ? `<button class="btn sm" data-pp="share">${ic('share', 'sm')}Share</button>` : ''}</header>
+    ${toolbar}${s.count ? hero + rest : empty}</div>`;
+  if (s.count) drawAnalyticsRoutes(rows);
+  bindAnalytics(el, year, rows, y => openPassport(y), closePassport);
   el.onkeydown = e => {
     if (e.key === 'Escape' && !$('.sheet-bg')) closePassport();
     if (e.key === 'Tab') { const buttons = [...el.querySelectorAll('button, select, input, summary')].filter(x => x.getClientRects().length); const first = buttons[0], last = buttons.at(-1); if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); } }
   };
   if (!openPassport.focused) { el.scrollTop = 0; el.querySelector('[data-pp="close"]').focus(); openPassport.focused = true; }
 }
-function closePassport() { $('#passport').hidden = true; $('#app').inert = false; document.body.classList.remove('pp-open'); openPassport.focused = false; $('#seg [data-tab="passport"]')?.focus(); }
+function closePassport() {
+  $('#passport').hidden = true; $('#app').inert = false; document.body.classList.remove('pp-open'); openPassport.focused = false;
+  if (TAB === 'passport' && !DETAIL) renderTab();
+  $('#seg [data-tab="passport"]')?.focus();
+}
 /* A passport stamp per country: shape, rotation and ink vary by country code, the same way every time. */
 function stamp(cc, v) {
   const h = hash(cc), shape = h % 4, rot = ((h >>> 3) % 23) - 11, inks = ['var(--accent)', 'var(--accent-deep)', 'var(--stamp-ink)'], ink = inks[(h >>> 5) % 3];
@@ -1652,14 +1743,14 @@ function exportCSV() {
 /* ================= shared flight (?share=…) ================= */
 async function startShared(token) {
   $('#app').hidden = false; document.body.classList.add('shared');
-  $('#meBtn').hidden = true; $('.map-ctrls').hidden = true; $('#seg').hidden = true;
+  $('#meBtn').hidden = true; $('.map-ctrls').hidden = true; $('#seg').hidden = true; $('#app').classList.add('no-tabs');
   initMap(); initPanel();
   $('#panelBody').innerHTML = '<div class="loading"><span></span>Opening the shared flight…</div>';
   try {
     const r = await apiFetch('/api/shared/' + encodeURIComponent(token), { headers: { Authorization: '' }, noSignOut: true });
     SHARED = { token, by: r.by }; FLIGHTS = [r.flight]; DETAIL = r.flight.id;
     document.title = `${prettyNo(r.flight.number) || 'Flight'} ${codeOf(r.flight.from)} → ${codeOf(r.flight.to)} · FlightView`;
-    $('#panel').classList.add('detail'); render(); fitView(false);
+    $('#panel').classList.add('detail'); render(); setDetent(desktop() ? 'full' : 'half', false); fitView(false);
     setInterval(tick, 30000);
   } catch (e) { $('#panelBody').innerHTML = `<div class="empty"><h3>This flight isn't shared any more</h3><p>${esc(e.status === 404 ? 'The link was turned off, or the flight was deleted.' : e.message)}</p><a class="btn black" href="${esc(BASE)}">Open FlightView</a></div>`; }
 }

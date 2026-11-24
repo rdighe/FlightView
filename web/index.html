@@ -35,6 +35,8 @@ document.write('<base href="' + (/^\/travel\/flightview(\/|$)/.test(location.pat
     <symbol id="i-bag" viewBox="0 0 24 24"><path d="M9 7V4.8A1.3 1.3 0 0 1 10.3 3.5h3.4A1.3 1.3 0 0 1 15 4.8V7M5.5 7h13a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM9 7v13m6-13v13"/></symbol>
     <symbol id="i-passport" viewBox="0 0 24 24"><path d="M6 3h11a1.5 1.5 0 0 1 1.5 1.5v15A1.5 1.5 0 0 1 17 21H6zm6 12a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zm-3.5-3.5h7M12 8c-.9 1-1.3 2.2-1.3 3.5s.4 2.5 1.3 3.5c.9-1 1.3-2.2 1.3-3.5S12.9 9 12 8zm-2.5 10h5"/></symbol>
     <symbol id="i-globe" viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.4 2.5 3.5 5.6 3.5 9s-1.1 6.5-3.5 9c-2.4-2.5-3.5-5.6-3.5-9S9.6 5.5 12 3z"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20.5h16M6.5 20.5v-6m5 6V9m5 11.5V4.5"/></symbol>
+    <symbol id="i-chev-u" viewBox="0 0 24 24"><path d="m6 14.5 6-6 6 6"/></symbol>
     <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></symbol>
     <symbol id="i-chev-r" viewBox="0 0 24 24"><path d="m9.5 5.5 6.5 6.5-6.5 6.5"/></symbol>
     <symbol id="i-chev-l" viewBox="0 0 24 24"><path d="M15 5 8 12l7 7"/></symbol>
@@ -98,15 +100,16 @@ document.write('<base href="' + (/^\/travel\/flightview(\/|$)/.test(location.pat
     <button class="round" id="fitBtn" aria-label="Show all flights on the map"><svg class="ic" aria-hidden="true"><use href="#i-fit"/></svg></button>
     <button class="round black" id="addBtn" aria-label="Add a flight"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg></button>
   </div>
-  <section class="panel" id="panel" aria-label="Flights" data-detent="half">
+  <nav class="tabbar glass" role="tablist" aria-label="Flights" aria-orientation="horizontal" id="seg">
+    <span class="seg-thumb" aria-hidden="true"></span>
+    <button role="tab" data-tab="up" aria-selected="true"><svg class="ic" aria-hidden="true"><use href="#i-takeoff"/></svg><span>Upcoming</span></button>
+    <button role="tab" data-tab="past" aria-selected="false"><svg class="ic" aria-hidden="true"><use href="#i-landing"/></svg><span>Past</span></button>
+    <button role="tab" data-tab="passport" aria-selected="false"><svg class="ic" aria-hidden="true"><use href="#i-chart"/></svg><span>Analytics</span></button>
+  </nav>
+  <section class="panel" id="panel" aria-label="Flights" data-detent="card">
     <div class="panel-head" id="panelHead">
-      <button class="grab" id="grab" aria-label="Resize the flight list"><span></span></button>
-      <div class="seg" role="tablist" aria-label="Flights" id="seg">
-        <button role="tab" data-tab="up" aria-selected="true">Upcoming</button>
-        <button role="tab" data-tab="past" aria-selected="false">Past</button>
-        <button role="tab" data-tab="passport" aria-selected="false">Analytics</button>
-        <span class="seg-thumb" aria-hidden="true"></span>
-      </div>
+      <button class="grab" id="grab" aria-label="Resize the flight card"><span></span></button>
+      <div class="panel-title"><h2 id="panelTitle">Upcoming</h2><button class="round sm" id="sizeBtn" aria-label="Show everything"><svg class="ic sm" aria-hidden="true"><use href="#i-chev-d"/></svg></button></div>
     </div>
     <div class="panel-body" id="panelBody"></div>
   </section>

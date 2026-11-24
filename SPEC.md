@@ -117,17 +117,21 @@ CREATE TABLE IF NOT EXISTS fv_shares (
 
 ## Web app: screens and features (Flighty Pro parity)
 
-Map-first. The map is always the background; content sits in a bottom sheet over it (on wide screens, a left panel).
+Map-first. The map is always the background; content sits on a card over it. The tabs live in a liquid-glass bar: a
+floating pill at the bottom on phones, a vertical rail on the left on wide screens with the card beside it.
 
 1. **Home map**: full-screen Leaflet map. Every flight is a great-circle arc (compute intermediate points; split at the
    antimeridian). Upcoming flights in the accent colour, past flights thin ink at low opacity, a flight in the air with
    a plane marker at its live (or estimated, by elapsed time) position, rotated to its heading. Airport dots sized by
    visit count. Basemap: CARTO `light_nolabels` / `dark_nolabels` (`https://{s}.basemaps.cartocdn.com/…/{z}/{x}/{y}{r}.png`)
    with the CARTO and OpenStreetMap credit, shown in a slightly desaturated wash so arcs stand out. Fit to the flights in view.
-2. **Bottom sheet** (drag between peek, half and full; also works with a click/keyboard): segmented control
-   **Upcoming · Past · Passport**. Upcoming: the next flight is a large boarding-pass card (see Design) with a live
+2. **Card** over the glass tab bar **Upcoming · Past · Analytics**. It opens compact and shows a "pull up" hint; pulling
+   up (or the hint, the grabber, scrolling with a mouse, or tapping the open tab again) opens it to full height to scroll
+   through everything, and pulling down from the top puts it back. Upcoming: the compact card is the next flight as a
+   large boarding-pass card (see Design) with a live
    countdown ("Departs in 3 h 20 min", "Boarding at 14:05", "In the air · lands in 2 h 11 min", "Landed 12 min early"),
-   then later flights grouped by month as smaller pass stubs. Past: grouped by year, with the year's flight count and
+   then later flights grouped by month as smaller pass stubs. Past: the three latest flights, then the rest grouped by
+   year, with the year's flight count and
    distance in the group header. Tapping a card focuses its arc on the map and opens Flight detail.
 3. **Flight detail** (sheet over the map, map zooms to the route): big `SFO → LHR` in mono, airline and number, date;
    status pill (text plus colour, never colour alone); progress bar along the route with the plane; departure and

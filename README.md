@@ -52,7 +52,13 @@ planned now needs an API key, so it is not used.
 text), an Apple Wallet boarding pass (`.pkpass`, unzipped in the browser), a CSV, or TripBook trips; and confirmations
 forwarded to `flights@foodscape.blog` from your sign-in address are added on their own (setup in `server/README.md`).
 
-**Analytics.** The third tab opens a dashboard of completed personal flights, filterable by departure year. Switch
+**Layout.** The map fills the screen. The tabs (Upcoming, Past, Analytics) sit in a liquid-glass bar: a floating pill
+at the bottom on phones, a vertical rail on the left on desktop. Above it (or beside it) is one card that opens compact
+(the next flight, the three latest flights, or the analytics headline) with a "pull up" hint, and opens to full
+height to scroll through everything (pull up, tap the hint, scroll with a mouse, or tap the open tab again).
+
+**Analytics.** The third tab is a dashboard of completed personal flights (on phones it scrolls inside the card under
+the "You've flown x routes across y countries" headline; on desktop it opens full screen straight away), filterable by departure year. Switch
 charts between flights, distance and flight time; compare airlines, departure airports, destination countries,
 aircraft, cabins and reasons. Explore monthly activity, local departure weekdays, domestic/international mix,
 distance bands, repeat-route share and recorded arrival reliability. Search routes by airport or city, compare both
