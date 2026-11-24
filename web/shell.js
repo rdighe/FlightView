@@ -116,11 +116,11 @@ function showWaitlist(status) {
       <p class="faint">Signed in as ${esc(me.email || me.name || 'you')}</p>
       <button class="btn black wide" data-wl="check">Check again</button>
       <button class="btn wide" data-wl="out">Sign out</button></main>`;
-  el.onclick = e => { const a = e.target.closest('[data-wl]')?.dataset.wl; if (a === 'check') location.reload(); if (a === 'out') signOut(); };
+  el.onclick = e => { const a = e.target.closest('[data-wl]')?.dataset.wl; if (a === 'check') location.replace(BASE + location.search); if (a === 'out') signOut(); };
   document.addEventListener('visibilitychange', async () => {
     if (document.visibilityState !== 'visible') return;
     // Approved while away: let them in when they come back.
-    try { const r = await fetch(API + '/api/flights', { headers: { Authorization: authHeader() } }); if (r.ok) location.reload(); } catch {}
+    try { const r = await fetch(API + '/api/flights', { headers: { Authorization: authHeader() } }); if (r.ok) location.replace(BASE + location.search); } catch {}
   });
 }
 function signOut() {

@@ -150,6 +150,7 @@ async function startApp() {
   const me = session();
   const tbLink = $('#tbLink'); tbLink.href = HOSTED ? '/travel/tripbook/' : TB_SERVER + '/'; tbLink.onclick = e => { if (NATIVE) { e.preventDefault(); postNative({ type: 'openTripBook' }); } };
   $('#meBtn').innerHTML = `<span class="av">${esc(initials(me.name || me.email))}</span>`;
+  loadTbAccount();
   FLIGHTS = LSJ.get('fv:c:flights', null) || []; sortFlights();
   const firstLoad = !LS.get('fv:c:flights');
   initMap(); initPanel();
@@ -1991,7 +1992,8 @@ function settingsSheet() {
         <p class="set-note" id="mapNote"${mapPref() === 'apple' && MK_STATE === 'failed' ? '' : ' hidden'}>Showing the globe: Apple Maps is ${MK_WHY === 'not set up' ? 'not set up on the server yet' : MK_WHY === 'key rejected' ? 'set up, but Apple rejected its key' : 'unavailable right now'}.</p>
         ${NATIVE ? `<label class="set-row"><span>Lock with Face ID</span><input type="checkbox" class="switch" name="lock" ${lockOn ? 'checked' : ''}></label>` : ''}</div>
       ${alertsGroup()}
-      <div class="menu-list">${row('data-x="friends"', 'people', 'Friends', friendsSummary())}</div>
+      <div class="menu-list">${row('data-x="friends"', 'people', 'Friends', friendsSummary())}
+        ${TB_ACCOUNT?.admin ? row('data-x="members"', 'people', 'Members', TB_WAITING ? `${TB_WAITING} waiting for approval` : 'Who can use FlightView and TripBook') : ''}</div>
       <div class="set-sec"><span>Import by email</span></div><div class="inbox-slot">${inboxHTML(3)}</div>
       <div class="menu-list">${row('data-x="csv"', 'download', 'Export all flights', 'A CSV file, in the same columns as a Flighty export')}
         ${row('data-x="tb"', 'external', 'Open TripBook', 'Plan trips with the same account')}
@@ -2012,6 +2014,7 @@ function settingsSheet() {
         const x = e.target.closest('[data-x]')?.dataset.x; if (!x) return;
         if (x === 'csv') exportCSV();
         if (x === 'friends') { api.close(); friendsSheet(); }
+        if (x === 'members') { api.close(); membersSheet(); }
         if (x === 'tb') { if (NATIVE) postNative({ type: 'openTripBook' }); else location.href = HOSTED ? '/travel/tripbook/' : TB_SERVER + '/'; }
         if (x === 'out') signOut();
         if (x === 'del') {
@@ -2020,6 +2023,54 @@ function settingsSheet() {
         }
       });
     } });
+}
+/* ================= members (the waitlist) =================
+   Accounts are TripBook's, so its server keeps the waitlist; admins approve people here or in TripBook. */
+let TB_ACCOUNT = null, TB_WAITING = 0;
+async function tbFetch(path, opt = {}) {
+  const r = await fetch(TB_SERVER + path, { ...opt, headers: { 'Content-Type': 'application/json', Authorization: authHeader(), ...(opt.headers || {}) } });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.error || "Couldn't reach TripBook. Try again in a moment.");
+  return body;
+}
+async function loadTbAccount() {
+  try { TB_ACCOUNT = (await tbFetch('/api/me')).user; } catch { return; }
+  if (!TB_ACCOUNT?.admin) return;
+  try { TB_WAITING = (await tbFetch('/api/admin/members')).members.filter(m => m.status === 'waiting').length; } catch {}
+  const b = $('#meBtn'); if (b) { b.classList.toggle('has-badge', !!TB_WAITING); b.dataset.badge = TB_WAITING || ''; }
+}
+/* From a waitlist alert: open Members once the account is known to be an admin's. */
+window.fvOpenMembers = async () => { if (!TB_ACCOUNT?.admin) await loadTbAccount(); if (TB_ACCOUNT?.admin) membersSheet(); else toast('Only admins can approve members'); };
+function membersSheet() {
+  let list = [];
+  const when = ms => new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  const row = m => `<div class="mem-row"><span class="av">${esc(initials(m.name || m.email || '?'))}</span>
+      <span class="mem-who"><b>${esc(m.name || m.email)}</b><small>${esc(m.email)} · joined ${when(m.created)}</small></span>
+      <span class="mem-acts">${m.admin ? '<span class="pill-s">Admin</span>'
+        : m.status === 'waiting' ? `<button class="btn sm black" data-mem="${m.id}" data-to="active">Approve</button><button class="btn sm" data-mem="${m.id}" data-to="denied">Decline</button>`
+        : m.status === 'active' ? `<button class="btn sm" data-mem="${m.id}" data-to="denied">Remove</button>`
+        : `<button class="btn sm black" data-mem="${m.id}" data-to="active">Approve</button>`}</span></div>`;
+  const section = (title, ms, empty) => `<h3 class="mem-h">${title}${ms.length ? ` <span class="faint">${ms.length}</span>` : ''}</h3>${ms.length ? ms.map(row).join('') : `<p class="faint mem-empty">${empty}</p>`}`;
+  const html = () => section('Waiting for approval', list.filter(m => m.status === 'waiting'), 'Nobody is waiting.')
+    + section('Members', list.filter(m => m.status === 'active'), 'No members yet.')
+    + (list.some(m => m.status === 'denied') ? section('Declined', list.filter(m => m.status === 'denied'), '') : '');
+  openSheet({ title: 'Members', left: 'Done', body: '<div id="memList"><p class="faint">Loading…</p></div>', mount: async api => {
+    const box = api.el.querySelector('#memList');
+    const load = async () => {
+      try { list = (await tbFetch('/api/admin/members')).members; box.innerHTML = html(); TB_WAITING = list.filter(m => m.status === 'waiting').length; const b = $('#meBtn'); if (b) { b.classList.toggle('has-badge', !!TB_WAITING); b.dataset.badge = TB_WAITING || ''; } }
+      catch (e) { box.innerHTML = `<p class="faint">${esc(e.message)}</p>`; }
+    };
+    box.addEventListener('click', async e => {
+      const b = e.target.closest('[data-mem]'); if (!b) return;
+      const m = list.find(x => String(x.id) === b.dataset.mem), to = b.dataset.to;
+      if (to === 'denied' && m.status === 'active' && !(await confirmSheet(`Remove ${m.name || m.email}?`, 'Their flights and trips stay, but they can’t open the apps until you approve them again.', 'Remove'))) return;
+      b.disabled = true;
+      try { await tbFetch(`/api/admin/members/${m.id}`, { method: 'POST', body: JSON.stringify({ status: to }) }); toast(to === 'active' ? `${m.name || m.email} can use FlightView and TripBook` : 'Access removed'); }
+      catch (err) { toast(err.message); }
+      await load();
+    });
+    await load();
+  } });
 }
 function exportCSV() {
   const head = ['Date', 'Airline', 'Flight', 'From', 'To', 'Dep Terminal', 'Dep Gate', 'Arr Terminal', 'Arr Gate', 'Canceled', 'Diverted To', 'Gate Departure (Scheduled)', 'Gate Departure (Actual)', 'Gate Arrival (Scheduled)', 'Gate Arrival (Actual)', 'Aircraft Type Name', 'Tail Number', 'PNR', 'Seat', 'Cabin Class', 'Flight Reason', 'Notes', 'Distance (km)'];
