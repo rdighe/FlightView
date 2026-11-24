@@ -128,7 +128,7 @@ export function connectionEvents(c, log, prefs) {
 /* ---------- sending ---------- */
 
 /** Send through the Expo push service; returns the tokens it says are gone. */
-async function sendPush(env, messages) {
+export async function sendPush(env, messages) {
   const gone = [];
   for (let i = 0; i < messages.length; i += 100) {
     const batch = messages.slice(i, i + 100);

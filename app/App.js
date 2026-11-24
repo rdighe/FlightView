@@ -194,7 +194,11 @@ export default function App() {
     Linking.getInitialURL().then(u => u && setTimeout(() => onUrl({ url: u }), 1500));
     const linkSub = Linking.addEventListener('url', onUrl);
     // Tapping a push alert opens its flight.
-    const openFlight = r => { const id = r?.notification?.request?.content?.data?.flightId; if (typeof id === 'string' && /^[a-f0-9]{8,32}$/.test(id)) web.current?.injectJavaScript(`window.fvOpenFlight && window.fvOpenFlight(${JSON.stringify(id)}); true;`); };
+    const openFlight = r => {
+      const data = r?.notification?.request?.content?.data || {};
+      // A waitlist alert (server/adminalerts.js): open TripBook on Members.
+      if (data.kind === 'waitlist') return Linking.openURL('tripbook://members').catch(() => Linking.openURL('https://tripbook.rohandighe1.workers.dev/?members=1'));
+      const id = data.flightId; if (typeof id === 'string' && /^[a-f0-9]{8,32}$/.test(id)) web.current?.injectJavaScript(`window.fvOpenFlight && window.fvOpenFlight(${JSON.stringify(id)}); true;`); };
     try { const r = Notifications.getLastNotificationResponse(); if (r) setTimeout(() => openFlight(r), 1500); } catch {}
     const tapSub = Notifications.addNotificationResponseReceivedListener(openFlight);
     // Live Activity push tokens (each activity's, and the device's push-to-start one) go to the server through the
