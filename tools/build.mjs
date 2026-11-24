@@ -25,7 +25,7 @@ const html = readFileSync(join(WEB, 'index.html'), 'utf8')
   .replace('/*STYLES*/', () => fonts() + readFileSync(join(WEB, 'styles.css'), 'utf8'))
   .replace('/*SHELL_JS*/', () => readFileSync(join(WEB, 'shell.js'), 'utf8'))
   // server/live.js (the widget and Live Activity shape) is shared with the server: inlined as FlightLive, exports dropped.
-  .replace('/*ANALYTICS_JS*/', () => `const FlightLive = (() => {\n${readFileSync(join(ROOT, 'server/live.js'), 'utf8').replace(/^export (const|function) /gm, '$1 ')}\nreturn { liveItem, liveAttrs, liveState, liveFlights, wantsActivity, saneTimes };\n})();\n` + readFileSync(join(WEB, 'analytics.js'), 'utf8'))
+  .replace('/*ANALYTICS_JS*/', () => `const FlightLive = (() => {\n${readFileSync(join(ROOT, 'server/live.js'), 'utf8').replace(/^export (const|function) /gm, '$1 ')}\nreturn { liveItem, liveAttrs, liveState, liveStatus, liveWeather, liveFlights, wantsActivity, saneTimes };\n})();\n` + readFileSync(join(WEB, 'analytics.js'), 'utf8'))
   .replace('/*APP_JS*/', () => readFileSync(join(WEB, 'app.js'), 'utf8'));
 for (const m of ['/*MAPLIBRE_CSS*/', '/*MAPLIBRE_JS*/', '/*STYLES*/', '/*SHELL_JS*/', '/*ANALYTICS_JS*/', '/*APP_JS*/']) if (html.includes(m)) throw new Error('placeholder left: ' + m);
 

@@ -903,11 +903,18 @@ async function tick(force) {
    starts, updates or ends Live Activities (want: within 6 h of departure until an hour after landing). */
 function sendLive() {
   if (!NATIVE || SHARED) return;
-  const items = FlightLive.liveFlights(FLIGHTS).map(f => ({ ...FlightLive.liveItem(f), want: FlightLive.wantsActivity(f) }));
+  const items = FlightLive.liveFlights(FLIGHTS).map(f => ({ ...FlightLive.liveItem(f, Date.now(), liveWx(f)), want: FlightLive.wantsActivity(f) }));
   const key = JSON.stringify(items.map(({ updated, ...x }) => x));
   if (key === sendLive.last) return; sendLive.last = key;
   const s = session();
   postNative({ type: 'live', items, api: API || FV_SERVER, auth: s?.token ? 'Bearer ' + s.token : '' });
+}
+/* Once a flight has landed, the arrival airport's weather for the Arrived Live Activity (fetched once, then resent). */
+function liveWx(f) {
+  if (FlightLive.liveStatus(f) !== 'landed' || !okPt(f.to)) return null;
+  const c = WX[wxKey(f.to, arrT(f))];
+  if (!c) { if (!liveWx.asked?.has(f.id)) { (liveWx.asked ||= new Set()).add(f.id); loadWeather(f).then(() => sendLive()).catch(() => {}); } return null; }
+  return c.w ? FlightLive.liveWeather(c.w, f.to.country) : null;
 }
 function sendReminders() {
   sendLive();

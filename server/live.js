@@ -46,13 +46,25 @@ export function liveStatus(f, now = Date.now()) {
   return 'scheduled';
 }
 
-export function liveState(f, now = Date.now()) {
+/** The arrival airport's weather for the Arrived Live Activity, from weatherAt() (status.js): strings, '' when unknown.
+ *  °F at US airports, °C elsewhere; wxSymbol is an SF Symbol name. */
+export function liveWeather(w, country = '') {
+  if (!w || w.temp_c == null) return { wxTemp: '', wxText: '', wxSymbol: '', wxHiLo: '' };
+  const f = /^(US|PR|GU|VI|AS|MP|LR|MM)$/.test(country || ''), deg = c => (c == null ? '' : `${Math.round(f ? c * 9 / 5 + 32 : c)}°`);
+  const c = w.code, night = w.is_day === false;
+  const [text, sym] = c == null ? ['', 'cloud'] : c === 0 ? ['Clear', night ? 'moon.stars.fill' : 'sun.max.fill'] : c <= 2 ? ['Partly cloudy', night ? 'cloud.moon.fill' : 'cloud.sun.fill']
+    : c === 3 ? ['Cloudy', 'cloud.fill'] : c <= 48 ? ['Fog', 'cloud.fog.fill'] : c <= 57 ? ['Drizzle', 'cloud.drizzle.fill'] : c <= 67 ? ['Rain', 'cloud.rain.fill']
+    : c <= 77 ? ['Snow', 'cloud.snow.fill'] : c <= 82 ? ['Showers', 'cloud.heavyrain.fill'] : c <= 86 ? ['Snow showers', 'cloud.snow.fill'] : ['Thunderstorms', 'cloud.bolt.rain.fill'];
+  return { wxTemp: deg(w.temp_c), wxText: text, wxSymbol: sym, wxHiLo: w.hi_c != null && w.lo_c != null ? `H ${deg(w.hi_c)} L ${deg(w.lo_c)}` : '' };
+}
+
+export function liveState(f, now = Date.now(), wx = null) {
   const { sd, sa, dep, arr } = liveTimes(f);
   return {
     status: liveStatus(f, now), dep: sec(dep), arr: sec(arr), schedDep: sec(sd), schedArr: sec(sa),
     gate: f.dep_gate || '', term: f.dep_terminal || '', arrGate: f.arr_gate || '', arrTerm: f.arr_terminal || '', belt: f.baggage || '',
     aircraft: f.aircraft?.name || f.aircraft?.code || '', tail: f.aircraft?.reg || '', divertedTo: code(f.diverted_to),
-    updated: sec(now),
+    ...(wx || liveWeather(null)), updated: sec(now),
   };
 }
 
@@ -62,7 +74,7 @@ export function liveAttrs(f) {
 }
 
 /** Both halves together, for the widgets. */
-export const liveItem = (f, now = Date.now()) => ({ ...liveAttrs(f), ...liveState(f, now) });
+export const liveItem = (f, now = Date.now(), wx = null) => ({ ...liveAttrs(f), ...liveState(f, now, wx) });
 
 /** Flights worth showing: not cancelled long ago, not landed more than 3 h ago, in departure order; at most `n`. */
 export function liveFlights(flights, now = Date.now(), n = 4) {

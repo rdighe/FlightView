@@ -163,15 +163,15 @@ export function connections(flights) {
 /* ---------- weather (Open-Meteo, free, no key) ---------- */
 
 /** The hourly forecast at a place for the hour around `at`: {at, temp_c, code (WMO), precip_prob, wind_kmh, is_day}, or
- *  null outside the 16-day forecast. One day's forecast per place (to 0.1°) is cached for 30 minutes. */
+ *  plus the day's hi_c and lo_c, or null outside the 16-day forecast. One day's forecast per place (to 0.1°) is cached for 30 minutes. */
 export async function weatherAt(env, lat, lon, at) {
   const t = Date.parse(at);
   if (!isFinite(t) || t < Date.now() - 6 * HOUR || t > Date.now() + 15 * DAY) return null;
   const la = (+lat).toFixed(1), lo = (+lon).toFixed(1), hour = new Date(Math.round(t / HOUR) * HOUR).toISOString().replace('.000Z', 'Z'), day = hour.slice(0, 10);
   const base = env.OPEN_METEO_BASE || 'https://api.open-meteo.com'; // OPEN_METEO_BASE only for local tests against fixtures
-  const j = await cached(`wx:${la},${lo}:${day}`, 1800, () => getJson(`${base}/v1/forecast?latitude=${la}&longitude=${lo}&hourly=temperature_2m,precipitation_probability,weather_code,wind_speed_10m,is_day&timezone=GMT&start_date=${day}&end_date=${day}`, {}, 8000));
+  const j = await cached(`wx:${la},${lo}:${day}`, 1800, () => getJson(`${base}/v1/forecast?latitude=${la}&longitude=${lo}&hourly=temperature_2m,precipitation_probability,weather_code,wind_speed_10m,is_day&daily=temperature_2m_max,temperature_2m_min&timezone=GMT&start_date=${day}&end_date=${day}`, {}, 8000));
   const h = j?.hourly, i = h?.time?.indexOf(hour.slice(0, 16));
   if (!h || i == null || i < 0) return null;
   return { at: hour, temp_c: h.temperature_2m?.[i] ?? null, code: h.weather_code?.[i] ?? null, precip_prob: h.precipitation_probability?.[i] ?? null,
-    wind_kmh: h.wind_speed_10m?.[i] ?? null, is_day: h.is_day?.[i] === 1 };
+    wind_kmh: h.wind_speed_10m?.[i] ?? null, is_day: h.is_day?.[i] === 1, hi_c: j.daily?.temperature_2m_max?.[0] ?? null, lo_c: j.daily?.temperature_2m_min?.[0] ?? null };
 }

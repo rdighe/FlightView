@@ -36,6 +36,10 @@ struct FlightActivityAttributes: ActivityAttributes {
     var aircraft: String
     var tail: String
     var divertedTo: String
+    var wxTemp: String      // arrival airport weather, once landed: "54°", "Cloudy", an SF Symbol name, "H 58° L 41°"
+    var wxText: String
+    var wxSymbol: String
+    var wxHiLo: String
     var updated: Double
   }
 }
@@ -65,11 +69,16 @@ struct LiveItem: Codable, Hashable, Identifiable {
   var aircraft: String
   var tail: String
   var divertedTo: String
+  var wxTemp: String
+  var wxText: String
+  var wxSymbol: String
+  var wxHiLo: String
   var updated: Double
 
   var state: FlightActivityAttributes.ContentState {
     .init(status: status, dep: dep, arr: arr, schedDep: schedDep, schedArr: schedArr, gate: gate, term: term, arrGate: arrGate,
-          arrTerm: arrTerm, belt: belt, aircraft: aircraft, tail: tail, divertedTo: divertedTo, updated: updated)
+          arrTerm: arrTerm, belt: belt, aircraft: aircraft, tail: tail, divertedTo: divertedTo,
+          wxTemp: wxTemp, wxText: wxText, wxSymbol: wxSymbol, wxHiLo: wxHiLo, updated: updated)
   }
   var attributes: FlightActivityAttributes {
     .init(id: id, number: number, airline: airline, fromCode: fromCode, fromCity: fromCity, toCode: toCode, toCity: toCity, fromTz: fromTz, toTz: toTz, seat: seat)
@@ -141,6 +150,15 @@ extension FlightActivityAttributes.ContentState {
     return bits.joined(separator: " · ")
   }
   var planeLine: String { [aircraft, tail].filter { !$0.isEmpty }.joined(separator: " · ") }
+  /// "Term A · Gate B12" ("—" for what isn't known yet), for either end.
+  static func termGate(_ term: String, _ gate: String) -> String { "Term \(term.isEmpty ? "—" : term) · Gate \(gate.isEmpty ? "—" : gate)" }
+  var depTermGate: String { Self.termGate(term, gate) }
+  var arrTermGate: String { Self.termGate(arrTerm, arrGate) }
+  /// "A · B12": the short form for the Dynamic Island.
+  static func short(_ term: String, _ gate: String) -> String { [term, gate].filter { !$0.isEmpty }.joined(separator: " · ") }
+  var boardDate: Date { depDate.addingTimeInterval(-40 * 60) }
+  /// Early, on time or late at landing, in words.
+  var arrivalWords: String { arrDelayMin <= -5 ? "\(fmtDur(arrDelayMin)) early" : arrDelayMin >= 15 ? "\(fmtDur(arrDelayMin)) late" : "On time" }
 }
 
 func fmtDur(_ min: Int) -> String {

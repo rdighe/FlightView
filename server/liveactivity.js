@@ -5,7 +5,15 @@
 //     push-to-start token (iOS 17.2+) starts it, once.
 // Updates are silent (the ordinary push alerts already say what changed); the start carries an alert, as Apple requires.
 import { apnsConfigured, apnsSend } from './apns.js';
-import { liveAttrs, liveState, wantsActivity } from './live.js';
+import { liveAttrs, liveState, liveStatus, liveTimes, liveWeather, wantsActivity } from './live.js';
+import { weatherAt } from './status.js';
+
+/* The state to push: once a flight has landed, with the arrival airport's weather for the Arrived layout. */
+async function stateFor(env, f, now) {
+  if (liveStatus(f, now) !== 'landed' || !f.to || !isFinite(f.to.lat)) return liveState(f, now);
+  let w = null; try { w = await weatherAt(env, f.to.lat, f.to.lon, new Date(liveTimes(f).arr).toISOString()); } catch {}
+  return liveState(f, now, liveWeather(w, f.to.country));
+}
 
 const TOPIC = bundle => `${bundle}.push-type.liveactivity`;
 const sameState = (a, b) => { const { updated: x, ...p } = a || {}, { updated: y, ...q } = b || {}; return JSON.stringify(p) === JSON.stringify(q); };
@@ -21,7 +29,7 @@ export async function pushLiveActivities(env, flights, now = Date.now()) {
   for (const r of rows.filter(r => r.kind === 'update')) {
     const f = byFlight.get(r.flight_id);
     if (!f) continue; // not one the cron is looking at now (far off, or long past)
-    const state = liveState(f, now), last = r.last_state ? JSON.parse(r.last_state) : null, live = wantsActivity(f, now);
+    const state = await stateFor(env, f, now), last = r.last_state ? JSON.parse(r.last_state) : null, live = wantsActivity(f, now);
     if (live && sameState(state, last)) continue;
     const big = !last || last.status !== state.status || last.gate !== state.gate || Math.abs(last.dep - state.dep) >= 300 || last.belt !== state.belt;
     const aps = live
