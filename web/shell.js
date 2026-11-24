@@ -2,6 +2,7 @@
    FlightView has no accounts of its own: the TripBook server signs people in, and the session in
    localStorage['tb:session'] is shared with TripBook on the same origin (foodscape.blog/travel/). */
 const NATIVE = !!window.ReactNativeWebView;
+const PRIVACY_URL = 'https://foodscape.blog/travel/privacy.html';
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -129,13 +130,26 @@ function showSignIn() {
         ${NATIVE ? `<button class="sso apple" id="appleBtn">${ic('apple')}Continue with Apple</button>` : ''}
       </div>
       <p class="signin-err" id="signinMsg" role="alert"></p>
-      <p class="fine">Uses your TripBook account. Your flights are private to you; you choose which ones to share.</p>
+      <p class="fine">Uses your TripBook account. Your flights are private to you; you choose which ones to share. <a href="${PRIVACY_URL}" target="_blank" rel="noopener">Privacy policy</a></p>
+      <details class="review-signin" style="margin-top:14px;font-size:14px"><summary style="cursor:pointer;opacity:.75">App Review sign-in</summary>
+        <form id="reviewForm" style="display:grid;gap:8px;margin-top:10px">
+          <input class="field" name="email" type="email" placeholder="Email" autocomplete="username" autocapitalize="none" required>
+          <input class="field" name="password" type="password" placeholder="Password" autocomplete="current-password" required>
+          <button class="sso" type="submit">Sign in</button></form></details>
     </main>`;
   $('#googleBtn').onclick = () => {
     if (NATIVE) return postNative({ type: 'signin', provider: 'google' });
     location.href = TB_SERVER + '/api/auth/google/start?redirect=' + encodeURIComponent(location.origin + BASE + location.search);
   };
   $('#appleBtn')?.addEventListener('click', () => postNative({ type: 'signin', provider: 'apple' }));
+  $('#reviewForm').onsubmit = async e => {
+    e.preventDefault(); const f = e.target, btn = f.querySelector('button'); btn.disabled = true;
+    try {
+      const r = await fetch(TB_SERVER + '/api/auth/review', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: f.email.value, password: f.password.value }) });
+      const b = await r.json().catch(() => ({})); if (!r.ok || !b.token) throw new Error(b.error || 'Sign-in failed; try again');
+      window.tbSignedIn(b);
+    } catch (err) { window.tbSignInError(err.message); btn.disabled = false; }
+  };
 }
 /* The FlightView boarding-pass mark (as in the app icon). */
 const passMark = (cls = '') => `<svg class="${cls}" viewBox="0 0 340 200" role="img" aria-label="FlightView"><rect x="4" y="4" width="332" height="192" rx="16" fill="#1B1A17"/><circle cx="250" cy="4" r="12" style="fill:var(--ground)"/><circle cx="250" cy="196" r="12" style="fill:var(--ground)"/><path d="M250 24 V176" stroke="#F6F1E7" stroke-width="2" stroke-dasharray="4 6"/><text x="127" y="101" text-anchor="middle" dominant-baseline="middle" font-family="Space Mono, monospace" font-weight="700" font-size="28" letter-spacing="3" fill="#D9472F">FLIGHTVIEW</text><path d="M276 100 l44 0 M312 90 l10 10 l-10 10 M286 88 l14 12 l-14 12" fill="none" stroke="#D9472F" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;

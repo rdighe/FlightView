@@ -1615,8 +1615,10 @@ function settingsSheet() {
       <div class="menu-list">${row('data-x="csv"', 'download', 'Export all flights', 'A CSV file, in the same columns as a Flighty export')}
         ${row('data-x="tb"', 'external', 'Open TripBook', 'Plan trips with the same account')}
         ${row('data-x="out"', 'signout', 'Sign out', HOSTED ? 'Signs you out of TripBook on this site too' : '')}
-        ${row('data-x="del"', 'trash', 'Delete FlightView data', 'Removes all your flights. Your TripBook account stays.', 'danger')}</div>
-      <p class="quiet center">Map data and tiles © OpenStreetMap contributors. Routes from adsbdb, positions from adsb.lol, weather from Open-Meteo, airports from mwgg/Airports, airlines from OpenFlights.</p>`,
+        ${row('data-x="del"', 'trash', 'Delete FlightView data', 'Removes all your flights. Your TripBook account stays.', 'danger')}
+        ${row('data-x="delacct"', 'trash', 'Delete account', 'Removes your flights and your TripBook account, including trips only you are on', 'danger')}</div>
+      <p class="quiet center"><a href="${PRIVACY_URL}" target="_blank" rel="noopener">Privacy policy</a></p>
+      <p class="quiet center">Flight times and positions are for personal planning only, not for operational or safety use. Map data and tiles © OpenStreetMap contributors. Routes from adsbdb, positions from adsb.lol, weather from Open-Meteo, airports from mwgg/Airports, airlines from OpenFlights.</p>`,
     mount: api => {
       mountAlerts(api);
       bindCopy(api.el); refreshInbox(api.el.querySelector('.inbox-slot'), 3);
@@ -1632,6 +1634,10 @@ function settingsSheet() {
         if (x === 'friends') { api.close(); friendsSheet(); }
         if (x === 'tb') { if (NATIVE) postNative({ type: 'openTripBook' }); else location.href = HOSTED ? '/travel/tripbook/' : TB_SERVER + '/'; }
         if (x === 'out') signOut();
+        if (x === 'delacct') {
+          if (!(await confirmSheet('Delete your account?', 'Your flights, share links and friend connections are deleted, and so is your TripBook account. Trips only you are on are deleted too; trips you share stay with your tripmates. This cannot be undone.', 'Delete my account'))) return;
+          try { await apiFetch('/api/me?account=1', { method: 'DELETE' }); FLIGHTS = []; cache(); api.close(); toast('Your account is deleted'); signOut(); } catch (err) { toast(err.message); }
+        }
         if (x === 'del') {
           if (!(await confirmSheet('Delete all FlightView data?', `All ${FLIGHTS.length} of your flights and share links are deleted for good. Your TripBook account and trips are not affected.`, 'Delete my flights'))) return;
           try { await apiFetch('/api/me', { method: 'DELETE' }); FLIGHTS = []; cache(); api.close(); DETAIL = null; render(); fitView(); toast('Your FlightView data is deleted'); } catch (err) { toast(err.message); }
