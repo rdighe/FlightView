@@ -307,14 +307,12 @@ function mkSegments(coords) {
 function mkDraw(d) {
   MK.removeOverlays(MK.overlays); MK.removeAnnotations(MK.annotations);
   const ov = [], an = [];
+  // Routes are tapped on their own line (MapKit draws even near-transparent "hit" lines), matched by their points.
+  const key = c => c.length ? `${c[0]}|${c.at(-1)}` : '', ids = new Map(d.hit.map(f => [key(f.geometry.coordinates), f.properties.id]));
   for (const f of d.lines) {
-    const p = f.properties, dash = p.k === 'dot' ? [0.01, p.w * 2.6] : p.k === 'dash' ? [p.w * 2.4, p.w * 2.4] : [];
+    const p = f.properties, dash = p.k === 'dot' ? [0.01, p.w * 2.6] : p.k === 'dash' ? [p.w * 2.4, p.w * 2.4] : [], id = ids.get(key(f.geometry.coordinates));
     const style = new mapkit.Style({ strokeColor: p.c, strokeOpacity: p.o, lineWidth: p.w, lineCap: p.k === 'dash' ? 'butt' : 'round', lineJoin: 'round', lineDash: dash });
-    mkSegments(f.geometry.coordinates).forEach(s => ov.push(new mapkit.PolylineOverlay(s, { style, enabled: false })));
-  }
-  for (const f of d.hit) {
-    const style = new mapkit.Style({ strokeColor: '#000', strokeOpacity: 0.01, lineWidth: 18 });
-    mkSegments(f.geometry.coordinates).forEach(s => ov.push(new mapkit.PolylineOverlay(s, { style, data: { id: f.properties.id } })));
+    mkSegments(f.geometry.coordinates).forEach(s => ov.push(new mapkit.PolylineOverlay(s, id ? { style, data: { id }, selectedStyle: style } : { style, enabled: false })));
   }
   // Annotations are placed by their bottom centre, so each is a 0 × 0 anchor with its content centred on it.
   const anchor = inner => { const a = document.createElement('div'); a.style.cssText = 'position:relative;width:0;height:0;overflow:visible'; inner.style.position = 'absolute'; inner.style.left = '0'; inner.style.top = '0'; inner.style.transform = 'translate(-50%,-50%)'; a.appendChild(inner); return a; };
