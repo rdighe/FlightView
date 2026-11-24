@@ -138,6 +138,7 @@ const cache = () => LSJ.set('fv:c:flights', FLIGHTS);
 async function startApp() {
   const app = $('#app'); app.hidden = false;
   const me = session();
+  const tbLink = $('#tbLink'); tbLink.href = HOSTED ? '/travel/tripbook/' : TB_SERVER + '/'; tbLink.onclick = e => { if (NATIVE) { e.preventDefault(); postNative({ type: 'openTripBook' }); } };
   $('#meBtn').innerHTML = `<span class="av">${esc(initials(me.name || me.email))}</span>`;
   FLIGHTS = LSJ.get('fv:c:flights', null) || []; sortFlights();
   const firstLoad = !LS.get('fv:c:flights');
@@ -1652,7 +1653,7 @@ function exportCSV() {
 /* ================= shared flight (?share=…) ================= */
 async function startShared(token) {
   $('#app').hidden = false; document.body.classList.add('shared');
-  $('#meBtn').hidden = true; $('.map-ctrls').hidden = true; $('#seg').hidden = true;
+  $('#meBtn').hidden = true; $('#tbLink').hidden = true; $('.map-ctrls').hidden = true; $('#seg').hidden = true;
   initMap(); initPanel();
   $('#panelBody').innerHTML = '<div class="loading"><span></span>Opening the shared flight…</div>';
   try {
