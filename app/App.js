@@ -23,6 +23,7 @@ const BASE_URL = 'https://flightview.rohandighe1.workers.dev/';
 const TRIPBOOK = 'https://tripbook.rohandighe1.workers.dev';
 const AUTH_RETURN = 'flightview://auth';
 const LOCK_AFTER_MS = 5 * 60 * 1000; // with the lock on, ask for Face ID again after five minutes in the background
+const PING_TIMEOUT_MS = 2000; // a live page answers a ping at once; no answer means its web process is gone
 const LOCK_FILE = FS.documentDirectory + 'face-id-lock';
 const SEEN_FILE = FS.documentDirectory + 'flight-status.json';
 
@@ -120,6 +121,30 @@ export default function App() {
   const bgAt = useRef(0);
   const authing = useRef(false);
 
+  // White screen after switching apps: iOS can kill the WebView's web content process while FlightView is in the
+  // background (memory pressure; the map is heavy), leaving a blank view. Remount the WebView (key bump) to load the
+  // bundled page again; it restores its session and caches from localStorage, so the user lands back in the app.
+  // The Face ID lock lives here, not in the page, so a remount doesn't touch it.
+  const [webKey, setWebKey] = useState(0);
+  const remountedAt = useRef(0);
+  const pageReady = useRef(false);
+  const ping = useRef(null); // { id, timer } while waiting for the page to answer
+  const remount = useCallback(() => {
+    // The library also fires onContentProcessDidTerminate when a WebView is torn down, so ignore the old view's
+    // event right after a remount instead of remounting in a loop.
+    if (Date.now() - remountedAt.current < 3000) return;
+    remountedAt.current = Date.now(); pageReady.current = false;
+    if (ping.current) { clearTimeout(ping.current.timer); ping.current = null; }
+    setWebKey(k => k + 1);
+  }, []);
+  // Back in the app: ask the page to answer. A dead or emptied page can't, so remount it.
+  const checkAlive = useCallback(() => {
+    if (!pageReady.current || ping.current) return;
+    const id = String(Date.now());
+    ping.current = { id, timer: setTimeout(() => { ping.current = null; if (AppState.currentState === 'active') remount(); }, PING_TIMEOUT_MS) };
+    web.current?.injectJavaScript(`window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'nativePong', id: ${JSON.stringify(id)}, alive: !!(document.body && document.body.childElementCount) })); true;`);
+  }, [remount]);
+
   // One Face ID prompt at a time. The prompt itself sends the app to "inactive" and back to "active", so the
   // background timer is cleared before asking; otherwise coming back from the prompt would ask again, in a loop.
   const unlock = useCallback(async () => {
@@ -144,6 +169,8 @@ export default function App() {
     })();
     const sub = AppState.addEventListener('change', s => {
       if (s === 'background' && !authing.current) bgAt.current = Date.now();
+      if (s === 'background' && ping.current) { clearTimeout(ping.current.timer); ping.current = null; }
+      if (s === 'active') checkAlive();
       if (s !== 'active' || authing.current) return;
       const away = bgAt.current ? Date.now() - bgAt.current : 0; bgAt.current = 0;
       if (lockRef.current && away > LOCK_AFTER_MS) { setLocked(true); unlock(); }
@@ -159,10 +186,14 @@ export default function App() {
     try { const r = Notifications.getLastNotificationResponse(); if (r) setTimeout(() => openFlight(r), 1500); } catch {}
     const tapSub = Notifications.addNotificationResponseReceivedListener(openFlight);
     return () => { sub.remove(); linkSub.remove(); tapSub.remove(); };
-  }, [unlock]);
+  }, [unlock, checkAlive]);
 
   const onMessage = useCallback(async e => {
     let m; try { m = JSON.parse(e.nativeEvent.data); } catch { return; }
+    if (m?.type === 'nativePong') {
+      if (ping.current?.id === m.id) { clearTimeout(ping.current.timer); ping.current = null; if (!m.alive) remount(); }
+      return;
+    }
     try {
       if (m.type === 'reminders' && Array.isArray(m.flights)) await scheduleFlights(m.flights, !!m.serverAlerts);
       if (m.type === 'push') { const t = await pushToken(); if (t) send('fvPushToken', t); }
@@ -181,7 +212,7 @@ export default function App() {
       if (m.type === 'save') { const uri = await writeTemp(m.name, m.b64); await Sharing.shareAsync(uri, { mimeType: m.mime, dialogTitle: m.name }); }
       if (m.type === 'openTripBook') await Linking.openURL('tripbook://').catch(() => Linking.openURL(TRIPBOOK + '/'));
     } catch (err) { console.warn('FlightView bridge', m.type, err); }
-  }, []);
+  }, [remount]);
 
   // Keep the app inside the page; send everything else (TripBook, OpenStreetMap credits, mail) to iOS.
   const onNav = useCallback(req => {
@@ -197,13 +228,16 @@ export default function App() {
       <StatusBar style={dark ? 'light' : 'dark'} />
       <View style={[styles.fill, { backgroundColor: bg }]}>
         <WebView
+          key={webKey}
           ref={web}
           source={{ html, baseUrl: BASE_URL }}
           originWhitelist={['*']}
           onMessage={onMessage}
           onShouldStartLoadWithRequest={onNav}
           injectedJavaScriptBeforeContentLoaded={`window.fvNative = { lock: ${lockOn ? 'true' : 'false'} }; true;`}
-          onLoadEnd={() => web.current?.injectJavaScript(`window.fvNative = { lock: ${lockRef.current ? 'true' : 'false'} }; true;`)}
+          onLoadEnd={() => { pageReady.current = true; web.current?.injectJavaScript(`window.fvNative = { lock: ${lockRef.current ? 'true' : 'false'} }; true;`); }}
+          onContentProcessDidTerminate={remount}
+          onRenderProcessGone={remount}
           setSupportMultipleWindows={false}
           javaScriptEnabled
           domStorageEnabled

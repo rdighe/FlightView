@@ -238,6 +238,14 @@ function initGlobe() {
   map = new maplibregl.Map({ container: 'map', style: mapStyle(), center: [10, 28], zoom: desktop() ? 1.6 : 1.1, minZoom: -1, maxZoom: 12, maxPitch: 0,
     attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false, touchPitch: false, fadeDuration: 150, renderWorldCopies: false });
   map.touchZoomRotate.disableRotation(); map.keyboard.disableRotation();
+  // iOS can drop the map's WebGL context while the app is in the background, which leaves a blank map on return.
+  // Let MapLibre restore it, and if it is still lost when the page is visible again, build the map afresh.
+  map.getCanvas().addEventListener('webglcontextlost', e => e.preventDefault());
+  if (!initGlobe.watching) { initGlobe.watching = true; document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || !map) return;
+    const c = map.getCanvas(), gl = c.getContext('webgl2') || c.getContext('webgl');
+    if (gl?.isContextLost()) switchMap();
+  }); }
   map.on('load', () => { mapLoaded = true; drawMap(); fitView(false); $('#map .maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'); });
   map.on('click', 'hit', e => { e.preventDefault(); const id = e.features?.[0]?.properties?.id; if (id) openDetail(id); });
   map.on('click', e => { if (!e.defaultPrevented && !SHARED) showGlobe(); });
