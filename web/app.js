@@ -373,6 +373,7 @@ function setTab(t) {
     if (t === 'passport' && desktop()) return openPassport();
     $('#panelBody').scrollTop = 0; return setDetent(detent === 'card' && HAS_MORE ? 'full' : 'card');
   }
+  if (passportOpen()) closePassport({ quiet: true });
   TAB = t; LS.set('fv:tab', t); DETAIL = null; syncSeg(); $('#panel').classList.toggle('detail', false);
   if (history.state?.flight) history.replaceState(null, '', BASE + location.search.replace(/[?&]flight=[^&]*/, '').replace(/^&/, '?'));
   $('#panelBody').scrollTop = 0; detent = 'card';
@@ -479,6 +480,7 @@ function renderTab() {
 
 /* ================= flight detail ================= */
 function openDetail(id, { replace, fromPop } = {}) {
+  if (passportOpen()) closePassport({ quiet: true });
   DETAIL = id; $('#panel').classList.add('detail');
   if (!fromPop && !SHARED) { const u = BASE + '?flight=' + encodeURIComponent(id); replace || history.state?.flight ? history.replaceState({ flight: id }, '', u) : history.pushState({ flight: id }, '', u); }
   renderDetail(); setDetent(desktop() ? 'full' : 'half'); drawMap(); fitView(); $('#panelBody').scrollTop = 0;
@@ -1272,7 +1274,7 @@ function renderAnalyticsCard(body, year = PP_YEAR) {
   bindAnalytics($('#anInline'), year, rows, y => { const top = body.scrollTop; renderAnalyticsCard(body, y); fitCard(); body.scrollTop = top; }, () => {});
 }
 function openPassport(year = PP_YEAR) {
-  PP_YEAR = year; const el = $('#passport'); el.hidden = false; document.body.classList.add('pp-open'); $('#app').inert = true;
+  PP_YEAR = year; const el = $('#passport'), modal = !desktop(); el.hidden = false; document.body.classList.add('pp-open'); $('#app').inert = modal; el.setAttribute('aria-modal', modal);
   const { rows, s, toolbar, hero, rest, empty } = analyticsParts(year);
   el.innerHTML = `<div class="pp-wrap an-wrap"><header class="pp-bar"><button class="round" data-pp="close" aria-label="Close analytics">${ic('x')}</button><h1>Analytics</h1><span class="grow"></span>${s.count ? `<button class="btn sm" data-pp="share">${ic('share', 'sm')}Share</button>` : ''}</header>
     ${toolbar}${s.count ? hero + rest : empty}</div>`;
@@ -1280,12 +1282,14 @@ function openPassport(year = PP_YEAR) {
   bindAnalytics(el, year, rows, y => openPassport(y), closePassport);
   el.onkeydown = e => {
     if (e.key === 'Escape' && !$('.sheet-bg')) closePassport();
-    if (e.key === 'Tab') { const buttons = [...el.querySelectorAll('button, select, input, summary')].filter(x => x.getClientRects().length); const first = buttons[0], last = buttons.at(-1); if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); } }
+    if (e.key === 'Tab' && modal) { const buttons = [...el.querySelectorAll('button, select, input, summary')].filter(x => x.getClientRects().length); const first = buttons[0], last = buttons.at(-1); if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); } }
   };
   if (!openPassport.focused) { el.scrollTop = 0; el.querySelector('[data-pp="close"]').focus(); openPassport.focused = true; }
 }
-function closePassport() {
+const passportOpen = () => !$('#passport').hidden;
+function closePassport({ quiet } = {}) {
   $('#passport').hidden = true; $('#app').inert = false; document.body.classList.remove('pp-open'); openPassport.focused = false;
+  if (quiet) return;
   if (TAB === 'passport' && !DETAIL) renderTab();
   $('#seg [data-tab="passport"]')?.focus();
 }

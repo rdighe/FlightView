@@ -780,6 +780,15 @@ body.pp-open #app { visibility: hidden; }
   .toast { transform: translateX(-50%) translateY(8px); }
   .toast.show { transform: translateX(-50%); }
 }
+/* Desktop analytics: a large card over the map, beside the rail, with map showing around it. */
+@media (min-width: 900px) {
+  body.pp-open #app { visibility: visible; }
+  body.pp-open .panel { visibility: hidden; }
+  .passport-screen { inset: 76px 96px 24px 112px; border-radius: 30px; border: 1px solid color-mix(in srgb, var(--line) 70%, transparent); box-shadow: var(--shadow-pop); z-index: 1150; animation: card-in .36s var(--ease); }
+  .passport-screen .pp-wrap { padding: 0 32px 36px; }
+  .passport-screen .pp-bar { padding: 20px 0 12px; }
+}
+@keyframes card-in { from { transform: translateY(18px) scale(.985); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes nudge-d { 0%, 60%, 100% { transform: translateY(0); } 30% { transform: translateY(3px); } }
 @media (min-width: 1300px) { .panel { width: 440px; } }
 
