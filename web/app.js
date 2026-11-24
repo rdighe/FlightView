@@ -161,35 +161,90 @@ async function loadFlights(fit) {
 function render() { drawMap(); if (DETAIL) renderDetail(); else renderTab(); }
 
 /* ================= map ================= */
-let map, tiles, arcLayer, apLayer, liveLayer;
+let map, mapLoaded = false, MARKERS = [], HIT = new Map();
 const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-/* Basemap: OpenStreetMap's standard tiles, as in TripBook (the site's origin goes as the referrer; no bulk downloads),
-   quietened with a CSS filter on the tile pane. CARTO's keyless no-label tiles named in the spec now carry an
-   "API key required" watermark. */
-const tileUrl = () => 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
-const TILE_CREDIT = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+/* Basemap: a satellite globe in MapLibre GL. Imagery is EOX's Sentinel-2 cloudless mosaic (free, keyless, CC BY-NC-SA,
+   fine for this non-commercial app); country borders and names come from OpenFreeMap's OpenStreetMap vector tiles (free,
+   keyless). Everything the map fetches goes through Cache Storage ('fv-tiles') so places already seen draw offline. */
+const IMAGERY = 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2024_3857/default/g/{z}/{y}/{x}.jpg';
+// OpenFreeMap's tile index brings its own credit (OpenFreeMap, OpenMapTiles, OpenStreetMap).
+const TILE_CREDIT = '<a href="https://s2maps.eu">Sentinel-2 cloudless 2024</a> by EOX (Copernicus Sentinel data 2024)';
+const cached = u => 'fvc://' + u.replace(/^https:\/\//, '');
+function cacheProtocol() {
+  // Tiles, fonts and the tile index load through here: tiles cache-first, the (versioned) tile index network-first.
+  maplibregl.addProtocol('fvc', async (params, ctl) => {
+    const url = 'https://' + params.url.slice(6), index = params.type === 'json';
+    let c = null, r; try { c = await caches.open('fv-tiles'); } catch {}
+    if (!index && c) r = await c.match(url).catch(() => null);
+    if (!r) {
+      try { r = await fetch(url, { signal: ctl.signal, referrerPolicy: 'strict-origin-when-cross-origin' }); if (r.ok && c) c.put(url, r.clone()).catch(() => {}); }
+      catch (e) { r = index && c && await c.match(url).catch(() => null); if (!r) throw e; }
+    }
+    if (r.status === 204) return { data: new ArrayBuffer(0) };
+    if (!r.ok) throw new Error(`${r.status} ${url}`);
+    if (!index) return { data: await r.arrayBuffer() };
+    const j = await r.json(); if (Array.isArray(j.tiles)) j.tiles = j.tiles.map(cached);
+    return { data: j };
+  });
+}
+const SPACE = { 'sky-color': '#0b1a33', 'horizon-color': '#6f8fc0', 'fog-color': '#cfe0f5', 'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.5, 'fog-ground-blend': 0.85, 'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 1, 5, 1, 7, 0] };
+function mapStyle() {
+  const label = { 'text-color': 'rgba(255,255,255,.82)', 'text-halo-color': 'rgba(0,0,0,.55)', 'text-halo-width': 1.2, 'text-halo-blur': 0.5 };
+  const country = ['coalesce', ['get', 'name_en'], ['get', 'name:latin'], ['get', 'name']];
+  const empty = { type: 'geojson', data: { type: 'FeatureCollection', features: [] } };
+  return {
+    version: 8, projection: { type: 'globe' }, sky: SPACE,
+    glyphs: cached('tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf'),
+    sources: {
+      sat: { type: 'raster', tiles: [cached(IMAGERY)], tileSize: 256, maxzoom: 14, attribution: TILE_CREDIT },
+      osm: { type: 'vector', url: cached('tiles.openfreemap.org/planet') },
+      lines: empty, aps: empty, hit: empty,
+    },
+    layers: [
+      { id: 'bg', type: 'background', paint: { 'background-color': '#14283c' } }, // deep ocean, under tiles still loading
+      { id: 'sat', type: 'raster', source: 'sat', paint: { 'raster-saturation': -0.18, 'raster-contrast': 0.06, 'raster-brightness-max': 0.9, 'raster-fade-duration': 200 } },
+      { id: 'borders', type: 'line', source: 'osm', 'source-layer': 'boundary', filter: ['all', ['==', ['get', 'admin_level'], 2], ['!=', ['get', 'maritime'], 1]], paint: { 'line-color': 'rgba(255,255,255,.38)', 'line-width': ['interpolate', ['linear'], ['zoom'], 1, .5, 6, 1.1] } },
+      { id: 'countries', type: 'symbol', source: 'osm', 'source-layer': 'place', minzoom: 2, maxzoom: 7, filter: ['all', ['==', ['get', 'class'], 'country'], ['<=', ['get', 'rank'], ['step', ['zoom'], 1, 3, 2, 4, 4]]],
+        layout: { 'text-field': country, 'text-font': ['Noto Sans Regular'], 'text-size': ['interpolate', ['linear'], ['zoom'], 2, 10, 6, 14], 'text-transform': 'uppercase', 'text-letter-spacing': 0.14, 'text-max-width': 7 }, paint: { ...label, 'text-color': 'rgba(255,255,255,.62)' } },
+      { id: 'cities', type: 'symbol', source: 'osm', 'source-layer': 'place', minzoom: 5, filter: ['==', ['get', 'class'], 'city'],
+        layout: { 'text-field': country, 'text-font': ['Noto Sans Regular'], 'text-size': 11.5, 'text-max-width': 8 }, paint: label },
+      // Flights: one layer per line style, each feature carrying its colour, width and opacity.
+      ...['solid', 'dot', 'dash'].map(k => ({ id: 'l-' + k, type: 'line', source: 'lines', filter: ['==', ['get', 'k'], k],
+        layout: { 'line-cap': k === 'dash' ? 'butt' : 'round', 'line-join': 'round', 'line-sort-key': ['get', 'z'] },
+        paint: { 'line-color': ['get', 'c'], 'line-width': ['get', 'w'], 'line-opacity': ['get', 'o'], ...(k === 'dot' ? { 'line-dasharray': [0, 2.6] } : k === 'dash' ? { 'line-dasharray': [2.4, 2.4] } : {}) } })),
+      { id: 'aps', type: 'circle', source: 'aps', paint: { 'circle-radius': ['get', 'r'], 'circle-color': ['get', 'f'], 'circle-stroke-color': ['get', 'c'], 'circle-stroke-width': ['get', 'w'], 'circle-stroke-opacity': ['get', 'o'], 'circle-pitch-alignment': 'map' } },
+      { id: 'hit', type: 'line', source: 'hit', layout: { 'line-cap': 'round' }, paint: { 'line-width': 18, 'line-color': '#000', 'line-opacity': 0.001 } },
+    ],
+  };
+}
 function initMap() {
   if (map) return;
-  if (typeof L === 'undefined') { $('#map').innerHTML = '<p class="map-off">The map needs one online visit first.</p>'; return; }
-  map = L.map('map', { zoomControl: false, worldCopyJump: false, minZoom: desktop() ? 2.25 : 2, zoomSnap: 0.25, maxBounds: [[-85, -540], [85, 540]], maxBoundsViscosity: 0.6, attributionControl: true });
-  map.attributionControl.setPrefix(false);
-  // Tiles are cached on the device so the map still draws offline.
-  const Cached = L.TileLayer.extend({ createTile(coords, done) {
-    const img = document.createElement('img'); img.alt = ''; img.setAttribute('role', 'presentation'); const url = this.getTileUrl(coords);
-    (async () => { try { const c = await caches.open('fv-tiles'); let r = await c.match(url);
-        if (!r) { r = await fetch(url, { referrerPolicy: 'strict-origin-when-cross-origin' }); if (r.ok) c.put(url, r.clone()); }
-        img.src = URL.createObjectURL(await r.blob()); img.onload = () => { URL.revokeObjectURL(img.src); done(null, img); }; }
-      catch { img.onload = () => done(null, img); img.onerror = e => done(e, img); img.src = url; } })();
-    return img; } });
-  tiles = new Cached(tileUrl(), { maxZoom: 12, attribution: TILE_CREDIT }).addTo(map);
-  apLayer = L.layerGroup().addTo(map); arcLayer = L.layerGroup().addTo(map); liveLayer = L.layerGroup().addTo(map);
-  map.setView([28, 10], 2);
-  map.on('click', () => { if (DETAIL && !SHARED) closeDetail(); });
+  if (typeof maplibregl === 'undefined') { $('#map').innerHTML = '<p class="map-off">The map needs one online visit first.</p>'; return; }
+  cacheProtocol();
+  map = new maplibregl.Map({ container: 'map', style: mapStyle(), center: [10, 28], zoom: desktop() ? 1.6 : 1.1, minZoom: -1, maxZoom: 12, maxPitch: 0,
+    attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false, touchPitch: false, fadeDuration: 150, renderWorldCopies: false });
+  map.touchZoomRotate.disableRotation(); map.keyboard.disableRotation();
+  map.on('load', () => { mapLoaded = true; drawMap(); $('#map .maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'); });
+  map.on('click', 'hit', e => { e.preventDefault(); const id = e.features?.[0]?.properties?.id; if (id) openDetail(id); });
+  map.on('click', e => { if (!e.defaultPrevented && DETAIL && !SHARED) closeDetail(); });
+  map.on('mouseenter', 'hit', () => { map.getCanvas().style.cursor = 'pointer'; });
+  map.on('mouseleave', 'hit', () => { map.getCanvas().style.cursor = ''; });
   MAP_READY = true;
-  window.onThemeChange = () => { tiles?.setUrl(tileUrl()); drawMap(); };
+  window.onThemeChange = () => drawMap();
 }
-const SHIFTS = [0, -360, 360];
-function line(pts, opt) { SHIFTS.forEach(s => L.polyline(s ? pts.map(p => [p[0], p[1] + s]) : pts, opt).addTo(arcLayer)); }
+/* A drawing pass collects lines, airport dots and HTML markers, then hands them to the map in one go. */
+let D = null;
+const LL = pts => pts.map(p => [p[1], p[0]]);
+function line(pts, opt) { D.lines.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: LL(pts) }, properties: { k: opt.dashArray ? (/^0\.1/.test(opt.dashArray) ? 'dot' : 'dash') : 'solid', c: opt.color, w: opt.weight, o: opt.opacity ?? 1, z: D.lines.length } }); }
+function hitLine(pts, id) { D.hit.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: LL(pts) }, properties: { id } }); }
+function dot(a, o) { D.aps.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [a.lon, a.lat] }, properties: { r: o.radius, c: o.color, w: o.weight, f: o.fillColor, o: o.opacity ?? 1 } }); }
+function pin(lat, lon, html, { size = 0, title, onClick, z = 0 } = {}) {
+  const el = document.createElement('div'); el.style.cssText = `width:${size}px;height:${size}px;z-index:${z}`; el.innerHTML = html;
+  if (title) { el.title = title; el.setAttribute('aria-label', title); }
+  if (onClick) { el.style.cursor = 'pointer'; el.addEventListener('click', e => { e.stopPropagation(); onClick(); }); }
+  D.markers.push(new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat([lon, lat]));
+}
+const apLabel = a => pin(a.lat, a.lon, `<span class="ap-label">${esc(codeOf(a))}</span>`, { z: 1 });
 /* Where a flight in the air is: its live position when there is one, else estimated from the clock along the arc. */
 function planeAt(f) {
   const live = LIVE[f.id];
@@ -204,9 +259,10 @@ function planeAt(f) {
   return { lat: p[0], lon, hdg: bearing(p, q), fr };
 }
 function drawMap() {
-  if (!map) return;
-  arcLayer.clearLayers(); apLayer.clearLayers(); liveLayer.clearLayers();
-  const accent = cssVar('--accent'), ink = cssVar('--ink'), ground = cssVar('--ground');
+  if (!map || !mapLoaded) return;
+  D = { lines: [], aps: [], hit: [], markers: [] };
+  // Over satellite imagery the "ink" lines are light, whatever the theme.
+  const accent = cssVar('--accent-map') || cssVar('--accent'), ink = cssVar('--map-ink') || '#fff', ground = cssVar('--map-dot') || cssVar('--ground');
   const list = SHARED ? FLIGHTS : FLIGHTS.filter(f => okPt(f.from) && okPt(f.to));
   const sel = DETAIL && (list.find(f => f.id === DETAIL) || friendFlight(DETAIL));
   const focusUp = !sel && TAB === 'up', focusPast = !sel && TAB === 'past';
@@ -219,38 +275,39 @@ function drawMap() {
     for (const a of [f.from, f.to]) { const k = codeOf(a); const v = visits.get(k) || { a, n: 0 }; v.n++; visits.set(k, v); if ((!sel && f === nextUp) || mine) upAp.add(k); }
     if (cancelled(f) && !mine) continue;
     const dim = sel ? !mine : (focusPast && up) || (focusUp && !up && TAB === 'up' && false);
-    const click = { interactive: true, bubblingMouseEvents: false };
-    const hit = () => L.polyline(pts, { weight: 16, opacity: 0, ...click }).on('click', () => openDetail(f.id)).addTo(arcLayer);
     if (ph === 'air' && !dim) {
       const pos = planeAt(f), fr = pos.fr ?? Math.max(0, Math.min(1, (now() - depT(f)) / (arrT(f) - depT(f) || 1))), cut = Math.max(1, Math.round(fr * (pts.length - 1)));
-      line(pts.slice(0, cut + 1), { color: accent, weight: mine ? 3.5 : 2.5, opacity: 1, lineCap: 'round', interactive: false });
-      line(pts.slice(cut), { color: accent, weight: mine ? 4 : 3.2, opacity: .95, dashArray: '0.1 9', lineCap: 'round', interactive: false });
-      const m = L.marker([pos.lat, pos.lon], { icon: L.divIcon({ className: '', html: `<div class="plane${pos.live ? ' live' : ''}" style="--hdg:${(pos.hdg ?? bearing(pts[0], pts[pts.length - 1])).toFixed(0)}deg">${ic('jet')}</div>`, iconSize: [34, 34], iconAnchor: [17, 17] }), zIndexOffset: 1000, keyboard: false, title: `${prettyNo(f.number) || 'Flight'} ${codeOf(f.from)} to ${codeOf(f.to)}` });
-      m.on('click', () => openDetail(f.id)); m.addTo(liveLayer);
+      line(pts.slice(0, cut + 1), { color: accent, weight: mine ? 3.5 : 2.5, opacity: 1 });
+      line(pts.slice(cut), { color: accent, weight: mine ? 4 : 3.2, opacity: .95, dashArray: '0.1 9' });
+      pin(pos.lat, pos.lon, `<div class="plane${pos.live ? ' live' : ''}" style="--hdg:${(pos.hdg ?? bearing(pts[0], pts[pts.length - 1])).toFixed(0)}deg">${ic('jet')}</div>`, { size: 34, z: 3, title: `${prettyNo(f.number) || 'Flight'} ${codeOf(f.from)} to ${codeOf(f.to)}`, onClick: () => openDetail(f.id) });
     } else if (up) {
-      line(pts, { color: accent, weight: mine ? 4.2 : 3.4, opacity: dim ? .25 : 1, dashArray: '0.1 9', lineCap: 'round', interactive: false });
+      line(pts, { color: accent, weight: mine ? 4.2 : 3.4, opacity: dim ? .3 : 1, dashArray: '0.1 9' });
     } else {
-      line(pts, { color: mine ? accent : ink, weight: mine ? 3 : 1.25, opacity: mine ? 1 : dim ? .12 : focusPast ? .55 : .32, lineCap: 'round', interactive: false });
+      line(pts, { color: mine ? accent : ink, weight: mine ? 3 : 1.4, opacity: mine ? 1 : dim ? .18 : focusPast ? .75 : .5 });
     }
-    if (!SHARED) hit();
+    if (!SHARED) hitLine(pts, f.id);
   }
   // The open flight's inbound aircraft, while it is in the air: its route in thin ink and the plane in ink.
   const inb = sel && INBOUND[sel.id]?.data;
   if (inb?.state === 'known' && inb.airborne) {
     const p = inboundPos(inb);
     if (p) {
-      line(p.pts, { color: ink, weight: 1.6, opacity: .55, dashArray: '0.1 7', lineCap: 'round', interactive: false });
+      line(p.pts, { color: ink, weight: 1.8, opacity: .75, dashArray: '0.1 7' });
       const ib = inb.inbound;
-      L.marker([p.lat, p.lon], { icon: L.divIcon({ className: '', html: `<div class="plane inbound" style="--hdg:${(p.hdg ?? bearing(p.pts[0], p.pts[p.pts.length - 1])).toFixed(0)}deg">${ic('jet')}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] }), zIndexOffset: 900, keyboard: false, interactive: false, title: `Your plane: ${prettyNo(ib.number)} from ${codeOf(ib.from)}` }).addTo(liveLayer);
+      pin(p.lat, p.lon, `<div class="plane inbound" style="--hdg:${(p.hdg ?? bearing(p.pts[0], p.pts[p.pts.length - 1])).toFixed(0)}deg">${ic('jet')}</div>`, { size: 30, z: 2, title: `Your plane: ${prettyNo(ib.number)} from ${codeOf(ib.from)}` });
       const k = codeOf(ib.from); if (!visits.has(k)) visits.set(k, { a: ib.from, n: 0 });
     }
   }
   for (const [k, v] of visits) {
     const r = 3 + Math.min(6, Math.sqrt(v.n) * 1.3), hot = upAp.has(k);
-    SHIFTS.forEach(s => L.circleMarker([v.a.lat, v.a.lon + s], { radius: r, color: hot ? accent : ink, weight: hot ? 2 : 1.4, fillColor: ground, fillOpacity: 1, opacity: hot ? 1 : .6, interactive: false }).addTo(apLayer));
-    if (hot) L.marker([v.a.lat, v.a.lon], { icon: L.divIcon({ className: '', html: `<span class="ap-label">${esc(k)}</span>`, iconSize: [0, 0], iconAnchor: [0, 0] }), interactive: false, keyboard: false }).addTo(apLayer);
+    dot(v.a, { radius: r, color: hot ? accent : ink, weight: hot ? 2 : 1.4, fillColor: ground, opacity: hot ? 1 : .8 });
+    if (hot) apLabel(v.a);
   }
   if (!SHARED) drawFriends(sel);
+  const fc = features => ({ type: 'FeatureCollection', features });
+  map.getSource('lines').setData(fc(D.lines)); map.getSource('aps').setData(fc(D.aps)); map.getSource('hit').setData(fc(D.hit));
+  MARKERS.forEach(m => m.remove()); MARKERS = D.markers; MARKERS.forEach(m => m.addTo(map));
+  D = null;
 }
 /* Fit the map to what the panel is about, leaving room for the panel. */
 function fitView(animate = true) {
@@ -260,12 +317,23 @@ function fitView(animate = true) {
   if (!fl.length) fl = FLIGHTS;
   const pts = fl.filter(f => okPt(f.from) && okPt(f.to)).flatMap(f => arc(f.from, f.to));
   const inb = sel && INBOUND[sel.id]?.data; if (inb?.state === 'known' && inb.airborne && okPt(inb.inbound.from)) pts.push([inb.inbound.from.lat, inb.inbound.from.lon]);
-  map.invalidateSize();
-  const pad = desktop() ? { paddingTopLeft: [$('#panel').getBoundingClientRect().right + 40, 90], paddingBottomRight: [80, 50] }
-    : { paddingTopLeft: [28, 80 + safeTop()], paddingBottomRight: [28, panelShown() + 28] };
-  if (!pts.length) return map.setView([28, 10], desktop() ? 2.5 : 2, { animate });
-  const b = L.latLngBounds(pts);
-  map.flyToBounds(b, { ...pad, maxZoom: sel ? 7 : 6, duration: animate ? .7 : 0, animate });
+  map.resize();
+  const padding = desktop() ? { left: $('#panel').getBoundingClientRect().right + 40, top: 90, right: 80, bottom: 50 }
+    : { left: 28, top: 80 + safeTop(), right: 28, bottom: panelShown() + 28 };
+  const opts = { padding, duration: animate ? 900 : 0, essential: true };
+  if (!pts.length) return map.easeTo({ center: [10, 28], zoom: desktop() ? 1.6 : 1.1, ...opts });
+  // Centre on the points' middle on the sphere and size the globe so the farthest point fits the space beside the
+  // panel: a point θ from the centre sits R·sin θ from it on screen (the whole globe once θ passes 90°). MapLibre's
+  // globe radius is worldSize / 2π, scaled by 1 / cos(centre latitude) to match Mercator, which the zoom undoes.
+  let x = 0, y = 0, z = 0;
+  const v = pts.map(([la, lo]) => { const p = la * RAD, l = lo * RAD, q = [Math.cos(p) * Math.cos(l), Math.cos(p) * Math.sin(l), Math.sin(p)]; x += q[0]; y += q[1]; z += q[2]; return q; });
+  const len = Math.hypot(x, y, z) || 1, c = [x / len, y / len, z / len];
+  const th = Math.max(...v.map(q => Math.acos(Math.max(-1, Math.min(1, q[0] * c[0] + q[1] * c[1] + q[2] * c[2])))));
+  const clon = Math.atan2(c[1], c[0]) / RAD, clat = Math.asin(c[2]) / RAD;
+  const W = map.getContainer().clientWidth - padding.left - padding.right, H = map.getContainer().clientHeight - padding.top - padding.bottom;
+  const R = Math.max(40, Math.min(W, H) / 2 * 0.9) / (th >= Math.PI / 2 ? 1 : Math.max(Math.sin(th), 1e-3));
+  const zoom = Math.log2(R * 2 * Math.PI * Math.cos(clat * RAD) / 512);
+  map.flyTo({ center: [clon, clat], zoom: Math.max(-1, Math.min(sel ? 7 : 6, zoom)), ...opts });
 }
 const safeTop = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sat')) || 0;
 
@@ -1530,22 +1598,18 @@ function tickFriends() {
 }
 /* On the map: friends' routes in a second ink, dashed, with the friend's initials on the route (or on the plane). */
 function drawFriends(sel) {
-  if (!map) return;
-  const ink = cssVar('--friend'), all = !sel && TAB === 'up';
+  const ink = cssVar('--friend-map') || cssVar('--friend'), all = !sel && TAB === 'up';
   for (const f of FFLIGHTS) {
     if (!okPt(f.from) || !okPt(f.to) || cancelled(f) || !isUpcoming(f)) continue;
     const mine = sel && sel.id === f.id; if (!all && !mine) continue;
     const pts = arc(f.from, f.to), ph = phase(f), who = initials(f._friend.name || f._friend.email);
-    line(pts, { color: ink, weight: mine ? 3.4 : 2.4, opacity: mine ? 1 : .85, dashArray: '7 7', lineCap: 'butt', interactive: false });
-    L.polyline(pts, { weight: 16, opacity: 0, interactive: true, bubblingMouseEvents: false }).on('click', () => openDetail(f.id)).addTo(arcLayer);
-    if (mine) for (const ap of [f.from, f.to]) {
-      L.circleMarker([ap.lat, ap.lon], { radius: 5, color: ink, weight: 2, fillColor: cssVar('--ground'), fillOpacity: 1, interactive: false }).addTo(apLayer);
-      L.marker([ap.lat, ap.lon], { icon: L.divIcon({ className: '', html: `<span class="ap-label">${esc(codeOf(ap))}</span>`, iconSize: [0, 0], iconAnchor: [0, 0] }), interactive: false, keyboard: false }).addTo(apLayer);
-    }
+    line(pts, { color: ink, weight: mine ? 3.4 : 2.4, opacity: mine ? 1 : .9, dashArray: '7 7' });
+    hitLine(pts, f.id);
+    if (mine) for (const ap of [f.from, f.to]) { dot(ap, { radius: 5, color: ink, weight: 2, fillColor: cssVar('--map-dot') || cssVar('--ground') }); apLabel(ap); }
     const pos = ph === 'air' ? planeAt(f) : (() => { const p = pts[Math.round(pts.length / 2)]; return { lat: p[0], lon: p[1] }; })();
     const hdg = ph === 'air' ? (pos.hdg ?? bearing(pts[0], pts[pts.length - 1])) : 0;
-    L.marker([pos.lat, pos.lon], { icon: L.divIcon({ className: '', html: `<div class="fmark${ph === 'air' ? ' air' : ''}${mine ? ' on' : ''}" style="--hdg:${hdg.toFixed(0)}deg"><b>${esc(who)}</b>${ph === 'air' ? `<i>${ic('jet')}</i>` : ''}</div>`, iconSize: [32, 32], iconAnchor: [16, 16] }),
-      zIndexOffset: 900, keyboard: false, title: `${fname(f._friend)}: ${prettyNo(f.number) || 'Flight'} ${codeOf(f.from)} to ${codeOf(f.to)}` }).on('click', () => openDetail(f.id)).addTo(liveLayer);
+    pin(pos.lat, pos.lon, `<div class="fmark${ph === 'air' ? ' air' : ''}${mine ? ' on' : ''}" style="--hdg:${hdg.toFixed(0)}deg"><b>${esc(who)}</b>${ph === 'air' ? `<i>${ic('jet')}</i>` : ''}</div>`,
+      { size: 32, z: 2, title: `${fname(f._friend)}: ${prettyNo(f.number) || 'Flight'} ${codeOf(f.from)} to ${codeOf(f.to)}`, onClick: () => openDetail(f.id) });
   }
 }
 function friendStub(f) {
@@ -1711,7 +1775,7 @@ function settingsSheet() {
         ${row('data-x="tb"', 'external', 'Open TripBook', 'Plan trips with the same account')}
         ${row('data-x="out"', 'signout', 'Sign out', HOSTED ? 'Signs you out of TripBook on this site too' : '')}
         ${row('data-x="del"', 'trash', 'Delete FlightView data', 'Removes all your flights. Your TripBook account stays.', 'danger')}</div>
-      <p class="quiet center">Map data and tiles © OpenStreetMap contributors. Routes from adsbdb, positions from adsb.lol, weather from Open-Meteo, airports from mwgg/Airports, airlines from OpenFlights.</p>`,
+      <p class="quiet center">Satellite imagery: Sentinel-2 cloudless by EOX IT Services (contains modified Copernicus Sentinel data). Map data © OpenStreetMap contributors, vector tiles by OpenFreeMap. Routes from adsbdb, positions from adsb.lol, weather from Open-Meteo, airports from mwgg/Airports, airlines from OpenFlights.</p>`,
     mount: api => {
       mountAlerts(api);
       bindCopy(api.el); refreshInbox(api.el.querySelector('.inbox-slot'), 3);

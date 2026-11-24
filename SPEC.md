@@ -13,7 +13,7 @@ described below.
 | `web/` | The whole UI: `index.html`, `styles.css`, `shell.js` (session, API, theme, sign-in), `app.js` (screens), `sw.js`, `manifest.webmanifest`, icons. |
 | `server/` | One Cloudflare Worker, `flightview`: the flights API (D1), flight lookup and live position, the website (Workers KV `SITE`), and public share links. |
 | `app/` | The Expo iOS app: a native shell around the bundled web app (copy and adapt `TripBook/app`). Bundle ID `com.rohanatstanford.flightview`, scheme `flightview`, Expo owner `foodscape`, slug `flightview`. |
-| `tools/build.mjs` | Like TripBook's: inline Leaflet, fonts, CSS and JS into `dist/index.html` and `app/web/bundle.js`. |
+| `tools/build.mjs` | Like TripBook's: inline MapLibre GL, fonts, CSS and JS into `dist/index.html` and `app/web/bundle.js`. |
 | `tools/deploy-web.mjs` | Upload `dist/` to the `SITE` KV namespace. |
 | `tools/export-web.mjs` | Copy `dist/` into `../foodscape.blog/public/travel/flightview` (no auth page; sign-in there is the `/travel/` interstitial). |
 | `tools/build-data.mjs` | Download airports and airlines and write the compact data files the server uses. |
@@ -120,7 +120,7 @@ CREATE TABLE IF NOT EXISTS fv_shares (
 Map-first. The map is always the background; content sits on a card over it. The tabs live in a liquid-glass bar: a
 floating pill at the bottom on phones, a vertical rail on the left on wide screens with the card beside it.
 
-1. **Home map**: full-screen Leaflet map. Every flight is a great-circle arc (compute intermediate points; split at the
+1. **Home map**: full-screen MapLibre GL satellite globe (see README, Map). Every flight is a great-circle arc (compute intermediate points; split at the
    antimeridian). Upcoming flights in the accent colour, past flights thin ink at low opacity, a flight in the air with
    a plane marker at its live (or estimated, by elapsed time) position, rotated to its heading. Airport dots sized by
    visit count. Basemap: CARTO `light_nolabels` / `dark_nolabels` (`https://{s}.basemaps.cartocdn.com/…/{z}/{x}/{y}{r}.png`)
