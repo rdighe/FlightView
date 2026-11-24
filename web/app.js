@@ -151,6 +151,7 @@ async function startApp() {
   FLIGHTS = LSJ.get('fv:c:flights', null) || []; sortFlights();
   const firstLoad = !LS.get('fv:c:flights');
   initMap(); initPanel();
+  if (desktop() && TAB === 'passport') showGlobe();
   if (firstLoad) $('#panelBody').innerHTML = '<div class="loading" aria-live="polite"><span></span>Loading your flights…</div>';
   else render();
   apiFetch('/api/config').then(c => { CONFIG = c; LSJ.set('fv:c:config', c); }).catch(() => {});
@@ -234,7 +235,7 @@ function initMap() {
   map.touchZoomRotate.disableRotation(); map.keyboard.disableRotation();
   map.on('load', () => { mapLoaded = true; drawMap(); $('#map .maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'); });
   map.on('click', 'hit', e => { e.preventDefault(); const id = e.features?.[0]?.properties?.id; if (id) openDetail(id); });
-  map.on('click', e => { if (!e.defaultPrevented && DETAIL && !SHARED) closeDetail(); });
+  map.on('click', e => { if (!e.defaultPrevented && !SHARED) showGlobe(); });
   map.on('mouseenter', 'hit', () => { map.getCanvas().style.cursor = 'pointer'; });
   map.on('mouseleave', 'hit', () => { map.getCanvas().style.cursor = ''; });
   MAP_READY = true;
@@ -326,7 +327,7 @@ function fitView(animate = true) {
   const pts = fl.filter(f => okPt(f.from) && okPt(f.to)).flatMap(f => arc(f.from, f.to));
   const inb = sel && INBOUND[sel.id]?.data; if (inb?.state === 'known' && inb.airborne && okPt(inb.inbound.from)) pts.push([inb.inbound.from.lat, inb.inbound.from.lon]);
   map.resize();
-  const padding = desktop() ? { left: $('#panel').getBoundingClientRect().right + 40, top: 90, right: 80, bottom: 50 }
+  const padding = desktop() ? { left: (GLOBE ? $('#seg').getBoundingClientRect().right : $('#panel').getBoundingClientRect().right) + 40, top: 90, right: 80, bottom: 50 }
     : { left: 28, top: 80 + safeTop(), right: 28, bottom: panelShown() + 28 };
   const opts = { padding, duration: animate ? 900 : 0, essential: true };
   if (!pts.length) return map.easeTo({ center: [10, 28], zoom: desktop() ? 1.6 : 1.1, ...opts });
@@ -358,14 +359,14 @@ const panelHeights = () => {
 };
 const detents = () => (DETAIL ? (desktop() ? ['full'] : ['card', 'half', 'full']) : HAS_MORE ? ['card', 'full'] : ['card']);
 // The height the card is settling at (mid-animation, its box is still the old height).
-const panelShown = () => (desktop() ? 0 : (parseFloat($('#panel').style.height) || $('#panel').getBoundingClientRect().height) + panelBottom());
+const panelShown = () => (desktop() ? 0 : GLOBE ? (parseFloat(getComputedStyle($('#seg')).bottom) || 0) + $('#seg').offsetHeight : (parseFloat($('#panel').style.height) || $('#panel').getBoundingClientRect().height) + panelBottom());
 function setDetent(d, anim = true) {
   if (!detents().includes(d)) d = detents()[0];
   if (d === 'full' && REST_FILL) flushRest();
   detent = d; const p = $('#panel'); p.dataset.detent = d;
   const h = panelHeights()[d];
   p.classList.toggle('anim', anim); p.style.height = h + 'px';
-  $('#app').style.setProperty('--panel-h', (desktop() ? 0 : h + panelBottom()) + 'px');
+  $('#app').style.setProperty('--panel-h', (desktop() ? 0 : GLOBE ? panelShown() : h + panelBottom()) + 'px');
   const big = d === 'full', sb = $('#sizeBtn');
   sb.hidden = !!DETAIL || !HAS_MORE; sb.classList.toggle('flip', big);
   sb.setAttribute('aria-label', big ? 'Show less' : 'Show everything'); sb.setAttribute('aria-expanded', big);
@@ -447,9 +448,27 @@ function syncSeg() {
   $('#seg').style.setProperty('--i', TABS.indexOf(TAB));
   $('#panelTitle').textContent = TAB_NAMES[TAB] || '';
 }
+/* The globe view: no card, only the map and the tab bar. A tap on the map outside the cards gets here; a tab brings
+   its card back. */
+let GLOBE = false;
+function showGlobe() {
+  if (GLOBE && !passportOpen() && !DETAIL) return;
+  if (passportOpen()) closePassport({ quiet: true });
+  if (DETAIL) { DETAIL = null; $('#panel').classList.remove('detail'); if (history.state?.flight) history.back(); detent = 'card'; renderTab(); drawMap(); }
+  GLOBE = true; $('#app').classList.add('globe'); $('#app').style.setProperty('--panel-h', panelShown() + 'px'); // the map buttons sit just above the tab bar
+  $('#panel').setAttribute('aria-hidden', 'true'); $('#panel').inert = true;
+  fitView();
+}
+function leaveGlobe() {
+  if (!GLOBE) return false;
+  GLOBE = false; $('#app').classList.remove('globe'); $('#panel').removeAttribute('aria-hidden'); $('#panel').inert = false;
+  return true;
+}
 setTab.job = 0;
 function setTab(t) {
+  const fromGlobe = leaveGlobe();
   if (t === TAB && !DETAIL) {
+    if (fromGlobe && !(t === 'passport' && desktop())) { $('#panelBody').scrollTop = 0; setDetent('card'); return fitView(); }
     // Tapping the open tab again: on desktop Analytics reopens the full dashboard; elsewhere it opens or closes the card.
     if (t === 'passport' && desktop()) return openPassport();
     $('#panelBody').scrollTop = 0; return setDetent(detent === 'card' && HAS_MORE ? 'full' : 'card');
@@ -578,6 +597,7 @@ function renderTab() {
 
 /* ================= flight detail ================= */
 function openDetail(id, { replace, fromPop } = {}) {
+  leaveGlobe();
   if (passportOpen()) closePassport({ quiet: true });
   DETAIL = id; $('#panel').classList.add('detail');
   if (!fromPop && !SHARED) { const u = BASE + '?flight=' + encodeURIComponent(id); replace || history.state?.flight ? history.replaceState({ flight: id }, '', u) : history.pushState({ flight: id }, '', u); }
@@ -1363,7 +1383,7 @@ function renderAnalyticsCard(body, year = PP_YEAR, eager = false) {
   PP_YEAR = year;
   const { rows, s, toolbar, hero, rest, empty } = analyticsParts(year);
   if (desktop()) {
-    body.innerHTML = `<div class="sum an-sum">${hero || empty}${s.count ? `<button class="btn black wide" data-act="passport">${ic('chart')}Open full analytics</button>` : ''}</div>`;
+    body.innerHTML = ''; // on desktop Analytics is the large dashboard card; there is no small card for it
     return;
   }
   body.innerHTML = `<div class="an-inline" id="anInline">${s.count ? `<div class="sum an-sum">${hero}</div>${moreHint('Pull up for all your analytics')}<div class="rest"></div>` : `<div class="sum">${toolbar}${empty}</div>`}</div>`;
@@ -1374,22 +1394,21 @@ function renderAnalyticsCard(body, year = PP_YEAR, eager = false) {
 function openPassport(year = PP_YEAR) {
   PP_YEAR = year; const el = $('#passport'), modal = !desktop(); el.hidden = false; document.body.classList.add('pp-open'); $('#app').inert = modal; el.setAttribute('aria-modal', modal);
   const { rows, s, toolbar, hero, rest, empty } = analyticsParts(year);
-  el.innerHTML = `<div class="pp-wrap an-wrap"><header class="pp-bar"><button class="round" data-pp="close" aria-label="Close analytics">${ic('x')}</button><h1>Analytics</h1><span class="grow"></span>${s.count ? `<button class="btn sm" data-pp="share">${ic('share', 'sm')}Share</button>` : ''}</header>
+  el.innerHTML = `<div class="pp-wrap an-wrap"><header class="pp-bar"><h1 tabindex="-1">Analytics</h1><span class="grow"></span>${s.count ? `<button class="btn sm" data-pp="share">${ic('share', 'sm')}Share</button>` : ''}</header>
     ${toolbar}${s.count ? hero + rest() : empty}</div>`;
   if (s.count) drawAnalyticsRoutes(rows);
   bindAnalytics(el, year, rows, y => openPassport(y), closePassport);
   el.onkeydown = e => {
-    if (e.key === 'Escape' && !$('.sheet-bg')) closePassport();
+    if (e.key === 'Escape' && !$('.sheet-bg')) showGlobe();
     if (e.key === 'Tab' && modal) { const buttons = [...el.querySelectorAll('button, select, input, summary')].filter(x => x.getClientRects().length); const first = buttons[0], last = buttons.at(-1); if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); } }
   };
-  if (!openPassport.focused) { el.scrollTop = 0; el.querySelector('[data-pp="close"]').focus(); openPassport.focused = true; }
+  if (!openPassport.focused) { el.scrollTop = 0; el.querySelector('.pp-bar h1').focus(); openPassport.focused = true; }
 }
 const passportOpen = () => !$('#passport').hidden;
 function closePassport({ quiet } = {}) {
   $('#passport').hidden = true; $('#app').inert = false; document.body.classList.remove('pp-open'); openPassport.focused = false;
   if (quiet) return;
-  if (TAB === 'passport' && !DETAIL) renderTab();
-  $('#seg [data-tab="passport"]')?.focus();
+  showGlobe(); $('#seg [data-tab="passport"]')?.focus();
 }
 /* A passport stamp per country: shape, rotation and ink vary by country code, the same way every time. */
 function stamp(cc, v) {

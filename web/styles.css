@@ -114,7 +114,7 @@ sup { font-size: .5em; vertical-align: super; margin-left: 1px; letter-spacing: 
 .topbar .round { width: 44px; height: 44px; }
 .topbar .round .av { width: 44px; height: 44px; font-size: 13px; }
 
-@media (max-width: 899px) { #app:has(.panel[data-detent="full"]) .map-ctrls { opacity: 0; pointer-events: none; } }
+@media (max-width: 899px) { #app:not(.globe):has(.panel[data-detent="full"]) .map-ctrls { opacity: 0; pointer-events: none; } }
 .map-ctrls { position: absolute; z-index: 1000; right: 16px; bottom: calc(var(--panel-h) + 14px); display: grid; gap: 12px; justify-items: center; transition: bottom .38s var(--ease), opacity .2s; }
 
 /* ---------- liquid glass: the tab bar (phones) and the rail (desktop) ---------- */
@@ -140,7 +140,13 @@ sup { font-size: .5em; vertical-align: super; margin-left: 1px; letter-spacing: 
 .panel { position: absolute; z-index: 1100; left: 10px; right: 10px; bottom: calc(var(--safe-b) + var(--bar-h) + 20px); height: 40vh; background: var(--ground); border-radius: 30px;
   border: 1px solid color-mix(in srgb, var(--line) 70%, transparent); box-shadow: var(--shadow-pop); display: flex; flex-direction: column; overflow: hidden; }
 #app.no-tabs .panel { bottom: calc(10px + var(--safe-b)); }
-.panel.anim { transition: height .42s var(--ease); }
+.panel { transition: opacity .24s ease, transform .32s var(--ease); }
+.panel.anim { transition: height .42s var(--ease), opacity .24s ease, transform .32s var(--ease); }
+/* The globe view: the card steps away, only the map and the tab bar remain. */
+#app.globe .panel { opacity: 0; transform: translateY(28px) scale(.97); pointer-events: none; }
+#app.globe .seg-thumb { opacity: 0; }
+#app.globe .tabbar button[aria-selected="true"] { color: var(--ink-2); }
+.seg-thumb { transition: transform .42s cubic-bezier(.3, 1.35, .4, 1), opacity .2s; }
 .panel-head { flex: none; padding: 0 16px 4px; touch-action: none; user-select: none; -webkit-user-select: none; }
 .grab { display: grid; place-items: center; width: 100%; height: 22px; border-radius: 0; }
 .grab span { width: 38px; height: 5px; border-radius: 3px; background: var(--line-2); }
@@ -770,6 +776,7 @@ body.pp-open #app { visibility: hidden; }
   .seg-thumb { top: 6px; left: 6px; right: 6px; bottom: auto; width: auto; height: 72px; border-radius: 26px; transform: translateY(calc(var(--i) * 100%)); }
   .panel { top: 76px; left: 112px; right: auto; bottom: auto; width: 404px; border-radius: 26px; }
   #app.no-tabs .panel { left: 16px; bottom: auto; }
+  #app.globe .panel { transform: translateX(-20px) scale(.98); }
   .panel-head { padding: 16px 14px 8px 20px; touch-action: auto; }
   .grab { display: none; }
   .panel-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; }

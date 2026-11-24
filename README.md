@@ -61,9 +61,11 @@ forwarded to `flights@foodscape.blog` from your sign-in address are added on the
 at the bottom on phones, a vertical rail on the left on desktop. Above it (or beside it) is one card that opens compact
 (the next flight, the three latest flights, or the analytics headline) with a "pull up" hint, and opens to full
 height to scroll through everything (pull up, tap the hint, scroll with a mouse, or tap the open tab again).
+Tapping the map outside the cards puts them away and leaves just the globe; a tab brings its card back.
 
 **Analytics.** The third tab is a dashboard of completed personal flights (on phones it scrolls inside the card under
-the "You've flown x routes across y countries" headline; on desktop it opens full screen straight away), filterable by departure year. Switch
+the "You've flown x routes across y countries" headline; on desktop it opens straight away as a large card beside the rail, with no close button: Escape or a click on the
+map goes to the globe), filterable by departure year. Switch
 charts between flights, distance and flight time; compare airlines, departure airports, destination countries,
 aircraft, cabins and reasons. Explore monthly activity, local departure weekdays, domestic/international mix,
 distance bands, repeat-route share and recorded arrival reliability. Search routes by airport or city, compare both
