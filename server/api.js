@@ -2,6 +2,8 @@
 // airline search, which hold nothing personal.
 //
 //   GET    /api/config                    -> {liveStatus, appleMaps}
+//   GET    /api/widget                    -> {items} the next flights for the iPhone widgets (activities.js)
+//   POST/DELETE /api/live-activities      Live Activity push tokens (activities.js)
 //   GET    /api/mapkit-token              -> {token} for Apple Maps (MapKit JS), or 404 when it is not set up
 //   GET    /api/airports?q=               -> [Airport]                       public
 //   GET    /api/airlines?q=               -> [{iata, icao, name, callsign}]  public
@@ -34,6 +36,7 @@ import { airportByIata, airportByIcao, aircraftName, callsignFor, distanceKm, lo
 import { blankFlight, durationMin, livePosition, lookupFlight, UpstreamError } from './lookup.js';
 import { inboundFor, refreshFlight, weatherAt } from './status.js';
 import { alertsApi, deleteAlertData } from './alerts.js';
+import { activitiesApi, deleteActivityData } from './activities.js';
 
 const MAX_IMPORT = 2000;
 const json = (o, status = 200, extra = {}) => new Response(JSON.stringify(o), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...extra } });
@@ -207,7 +210,7 @@ export async function handleApi(req, env, url) {
 
   try {
     if (path[0] === 'me' && M === 'DELETE') {
-      await env.DB.batch([...deleteAlertData(env, me.id), env.DB.prepare('DELETE FROM fv_shares WHERE user_id = ?').bind(me.id), env.DB.prepare('DELETE FROM fv_flights WHERE user_id = ?').bind(me.id),
+      await env.DB.batch([...deleteAlertData(env, me.id), ...deleteActivityData(env, me.id), env.DB.prepare('DELETE FROM fv_shares WHERE user_id = ?').bind(me.id), env.DB.prepare('DELETE FROM fv_flights WHERE user_id = ?').bind(me.id),
         env.DB.prepare('DELETE FROM fv_inbox WHERE user_id = ?').bind(me.id), ...forgetFriends(env, me.id)]);
       return json({ ok: true });
     }
@@ -230,6 +233,7 @@ export async function handleApi(req, env, url) {
     }
 
     if (path[0] === 'push-tokens' || path[0] === 'alerts') return await alertsApi(req, env, me, path);
+    if (path[0] === 'widget' || path[0] === 'live-activities') return await activitiesApi(req, env, me, path);
 
     if (path[0] === 'parse' && M === 'POST') {
       const raw = await req.text(); if (raw.length > 1e6) return err(413, 'That is too long; paste just the flight details');

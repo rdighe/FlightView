@@ -83,7 +83,8 @@ export function flightEvents(f, log, prefs, now = Date.now()) {
   const add = (kind, value, body) => { if (!sent(kind).includes(value)) out.push({ kind, value, title: title(f), body }); };
   const dep = depMs(f), sd = T(f.sched_dep), tz = f.from?.tz, gone = hasDeparted(f), landed = hasLanded(f), ahead = !gone && now < dep;
   if (f.status === 'cancelled') { add('cancel', '', `Cancelled. Check with ${f.airline?.name || 'the airline'} about rebooking.`); return out; }
-  if (f.status === 'diverted') add('divert', '', `Diverted: it won't land in ${f.to?.city || code(f.to)} as planned. Check with ${f.airline?.name || 'the airline'}.`);
+  if (f.status === 'diverted') add('divert', code(f.diverted_to), f.diverted_to ? `Diverted to ${f.diverted_to.city || code(f.diverted_to)} (${code(f.diverted_to)}) instead of ${f.to?.city || code(f.to)}. Check with ${f.airline?.name || 'the airline'}.`
+    : `Diverted: it won't land in ${f.to?.city || code(f.to)} as planned. Check with ${f.airline?.name || 'the airline'}.`);
   if (ahead && (f.dep_gate || f.dep_terminal)) {
     const v = `${f.dep_terminal}|${f.dep_gate}`, last = sent('gate')[0];
     if (last != null && last !== v) {

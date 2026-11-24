@@ -108,3 +108,18 @@ CREATE TABLE IF NOT EXISTS fv_friend_invites (
   expires INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS fv_friend_invites_user ON fv_friend_invites (user_id);
+
+-- Live Activities on the iPhone (Lock Screen and Dynamic Island): each activity's push token ('update', per flight;
+-- tokens rotate) and the device's push-to-start token ('start', iOS 17.2+). last_state is the JSON last pushed, so an
+-- unchanged flight sends nothing.
+CREATE TABLE IF NOT EXISTS fv_activity_tokens (
+  token TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  flight_id TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL,                     -- 'update' | 'start'
+  last_state TEXT,
+  created INTEGER NOT NULL,
+  updated INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS fv_activity_tokens_user ON fv_activity_tokens (user_id);
+CREATE INDEX IF NOT EXISTS fv_activity_tokens_flight ON fv_activity_tokens (flight_id);

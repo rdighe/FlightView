@@ -108,7 +108,7 @@ const arrDelay = f => (isFinite(T(f.sched_arr)) ? (fin(T(f.act_arr), T(f.est_arr
 function status(f) {
   const ph = phase(f), dd = depDelay(f), ad = arrDelay(f);
   if (f.status === 'cancelled') return { k: 'bad', t: 'Cancelled' };
-  if (f.status === 'diverted') return { k: 'bad', t: 'Diverted' };
+  if (f.status === 'diverted') return { k: 'bad', t: f.diverted_to ? `Diverted to ${codeOf(f.diverted_to)}` : 'Diverted' };
   if (ph === 'landed') return isFinite(ad) && ad >= 15 ? { k: 'late', t: `Landed ${dur(ad)} late` } : { k: 'done', t: 'Landed' };
   if (ph === 'air') return { k: 'air', t: 'In the air' };
   if (isFinite(dd) && dd >= 15) return { k: 'late', t: `Delayed ${dur(dd)}` };
@@ -857,6 +857,7 @@ async function tick(force) {
   if (document.visibilityState !== 'visible') return;
   $$('[data-cd]').forEach(el => { const f = flightById(el.dataset.cd); if (f) el.textContent = el.hasAttribute('data-short') ? shortCd(countdown(f).main) : countdown(f).main; });
   if (SHARED) return liveShared();
+  sendLive(); // refreshed flights reach the widgets and Live Activities within a tick
   let redraw = false;
   for (const f of FLIGHTS.filter(active)) {
     if (now() - (LAST_REFRESH[f.id] || 0) >= 120000) refreshFlight(f);
@@ -871,7 +872,19 @@ async function tick(force) {
   if (redraw && !force) { drawMap(); if (DETAIL) { const f = flightById(DETAIL); const p = $('.prog'); if (f && p) p.outerHTML = progress(f); } }
   const open = DETAIL && FLIGHTS.find(x => x.id === DETAIL); if (open) { loadInbound(open); loadWeather(open); }
 }
+/* The iPhone's widgets and Live Activities: the next flights in the shared shape (server/live.js), sent whenever they
+   change. The app writes them where the widgets read them, gives the widgets the session to refresh on their own, and
+   starts, updates or ends Live Activities (want: within 6 h of departure until an hour after landing). */
+function sendLive() {
+  if (!NATIVE || SHARED) return;
+  const items = FlightLive.liveFlights(FLIGHTS).map(f => ({ ...FlightLive.liveItem(f), want: FlightLive.wantsActivity(f) }));
+  const key = JSON.stringify(items.map(({ updated, ...x }) => x));
+  if (key === sendLive.last) return; sendLive.last = key;
+  const s = session();
+  postNative({ type: 'live', items, api: API || FV_SERVER, auth: s?.token ? 'Bearer ' + s.token : '' });
+}
 function sendReminders() {
+  sendLive();
   if (!NATIVE) return;
   const soon = FLIGHTS.filter(f => !cancelled(f) && depT(f) > now() - HOUR && depT(f) < now() + 60 * DAY).slice(0, 25);
   // serverAlerts: the server pushes boarding, gate and delay alerts to this phone, so the app leaves those out.

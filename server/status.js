@@ -55,6 +55,9 @@ export function applyLeg(f, leg) {
   f.status = leg.status === 'unknown' ? clockStatus({ ...f, status: f.status === 'cancelled' || f.status === 'diverted' ? 'scheduled' : f.status }) : leg.status;
   if (leg.aircraft) f.aircraft = { name: leg.aircraft.name || f.aircraft?.name || '', code: f.aircraft?.code || '', reg: leg.aircraft.reg || f.aircraft?.reg || '' };
   if (leg.to.iata !== f.to?.iata && leg.status === 'diverted') f.status = 'diverted';
+  // Where a diverted flight actually went (the data sources report the diversion airport as the leg's destination).
+  if (f.status === 'diverted' && leg.to?.iata && leg.to.iata !== f.to?.iata) f.diverted_to = { iata: leg.to.iata, icao: leg.to.icao || '', name: leg.to.name || '', city: leg.to.city || '', country: leg.to.country || '', lat: leg.to.lat, lon: leg.to.lon, tz: leg.to.tz || '' };
+  else if (f.status !== 'diverted') delete f.diverted_to;
   return f;
 }
 
