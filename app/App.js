@@ -96,7 +96,7 @@ async function scheduleFlights(flights, serverAlerts) {
 // Google: TripBook's server runs the OAuth flow in the system browser (Google blocks sign-in inside web views) and
 // returns to flightview://auth#token=…. Apple: native sheet, then TripBook's server verifies the token.
 async function signInGoogle() {
-  const res = await WebBrowser.openAuthSessionAsync(`${TRIPBOOK}/api/auth/google/start?redirect=${encodeURIComponent(AUTH_RETURN)}`, AUTH_RETURN);
+  const res = await WebBrowser.openAuthSessionAsync(`https://foodscape.blog/travel/signin/?redirect=${encodeURIComponent(AUTH_RETURN)}`, AUTH_RETURN);
   if (res.type !== 'success') return null;
   const p = new URLSearchParams(res.url.split('#')[1] || '');
   if (!p.get('token')) throw new Error(p.get('error') || 'Sign-in failed; try again');
