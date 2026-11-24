@@ -2,6 +2,13 @@
    FlightView has no accounts of its own: the TripBook server signs people in, and the session in
    localStorage['tb:session'] is shared with TripBook on the same origin (foodscape.blog/travel/). */
 const NATIVE = !!window.ReactNativeWebView;
+// In the iPhone app the page itself never zooms: a pinch that missed the map would zoom the whole page, and the web view
+// keeps that zoom (the cards came back magnified). The map handles its own pinch. The website stays zoomable.
+if (NATIVE) {
+  const vp = document.querySelector('meta[name=viewport]');
+  if (vp) vp.content = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover';
+  document.documentElement.style.touchAction = 'pan-x pan-y';
+}
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

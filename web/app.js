@@ -88,6 +88,8 @@ const depT = f => fin(T(f.act_dep), T(f.est_dep), schedDep(f));
 const schedArr = f => fin(T(f.sched_arr), schedDep(f) + (blockMin(f) || 0) * MIN);
 const arrT = f => fin(T(f.act_arr), T(f.est_arr), isFinite(T(f.est_dep)) || isFinite(T(f.act_dep)) ? depT(f) + (blockMin(f) || 0) * MIN : NaN, schedArr(f));
 const cancelled = f => f.status === 'cancelled';
+/* How long the flight is: wheels-off to wheels-on as best known (actual, estimated or scheduled), in minutes. */
+const flightLen = f => { const m = (arrT(f) - depT(f)) / MIN; return isFinite(m) && m > 0 && m < 24 * 60 ? Math.round(m) : 0; };
 const boardT = f => depT(f) - 40 * MIN;
 function phase(f, t = now()) {
   if (cancelled(f)) return 'cancelled';
@@ -100,7 +102,7 @@ function phase(f, t = now()) {
 }
 const isUpcoming = (f, t = now()) => !cancelled(f) ? arrT(f) + HOUR > t : depT(f) > t;
 const flown = f => !cancelled(f) && depT(f) <= now();
-const sortFlights = () => FLIGHTS.sort((a, b) => depT(a) - depT(b));
+const sortFlights = () => { FLIGHTS.forEach(FlightLive.saneTimes); FLIGHTS.sort((a, b) => depT(a) - depT(b)); }; // impossible estimates dropped (server/live.js)
 const depDelay = f => (isFinite(T(f.sched_dep)) ? (fin(T(f.act_dep), T(f.est_dep)) - T(f.sched_dep)) / MIN : NaN);
 const arrDelay = f => (isFinite(T(f.sched_arr)) ? (fin(T(f.act_arr), T(f.est_arr)) - T(f.sched_arr)) / MIN : NaN);
 
@@ -658,7 +660,7 @@ function stub(f, past) {
     <div class="stub-main">
       <div class="stub-route"><b>${esc(codeOf(f.from))}</b><i aria-hidden="true"></i><b>${esc(codeOf(f.to))}</b></div>
       <div class="stub-meta"><span class="mono">${esc(prettyNo(f.number) || '—')}</span>${note ? `<span class="pill ${s.k} sm"><i aria-hidden="true"></i>${esc(note)}</span>` : `<span>${fmtTime(d, tz)} – ${fmtTime(a, f.to?.tz)}${plusDays(plus)}</span>`}</div>
-      <div class="stub-cities">${esc(cityOf(f.from))} to ${esc(cityOf(f.to))}</div>
+      <div class="stub-cities">${esc(cityOf(f.from))} to ${esc(cityOf(f.to))}${flightLen(f) ? ` · ${esc(dur(flightLen(f), true))}` : ''}</div>
     </div>
     <div class="stub-tab" aria-hidden="true"><small>${esc(fmtDate(d, tz, { month: 'short' }).toUpperCase())}</small><b>${esc(fmtDate(d, tz, { day: '2-digit' }))}</b><small>${esc(past ? fmtDate(d, tz, { year: 'numeric' }) : fmtDate(d, tz, { weekday: 'short' }).toUpperCase())}</small></div>
   </button>`;
@@ -1776,7 +1778,7 @@ const fname = u => firstName(u) || 'Your friend';
 const possessive = n => `${n}'${/s$/i.test(n) ? '' : 's'}`;
 function setFriends(list) {
   FRIENDS = list; LSJ.set('fv:c:friends', list);
-  FFLIGHTS = list.flatMap(fr => fr.flights.map(f => ({ ...f, _friend: fr.user, _rel: fr.id, _alerts: fr.alerts }))).sort((a, b) => depT(a) - depT(b));
+  FFLIGHTS = list.flatMap(fr => fr.flights.map(f => FlightLive.saneTimes({ ...f, _friend: fr.user, _rel: fr.id, _alerts: fr.alerts }))).sort((a, b) => depT(a) - depT(b));
 }
 setFriends(FRIENDS);
 async function loadFriends() {
@@ -1831,7 +1833,7 @@ function friendStub(f) {
     <div class="stub-main">
       <div class="stub-route"><b>${esc(codeOf(f.from))}</b><i aria-hidden="true"></i><b>${esc(codeOf(f.to))}</b><span class="who" aria-hidden="true"><span class="fav">${esc(initials(who.name || who.email))}</span>${esc(fname(who))}</span></div>
       <div class="stub-meta"><span class="mono">${esc(prettyNo(f.number) || '—')}</span>${note ? `<span class="pill ${s.k} sm"><i aria-hidden="true"></i>${esc(note)}</span>` : `<span>${fmtTime(d, tz)} – ${fmtTime(a, f.to?.tz)}${plusDays(plus)}</span>`}</div>
-      <div class="stub-cities">${esc(cityOf(f.from))} to ${esc(cityOf(f.to))}</div>
+      <div class="stub-cities">${esc(cityOf(f.from))} to ${esc(cityOf(f.to))}${flightLen(f) ? ` · ${esc(dur(flightLen(f), true))}` : ''}</div>
     </div>
     <div class="stub-tab" aria-hidden="true"><small>${esc(fmtDate(d, tz, { month: 'short' }).toUpperCase())}</small><b>${esc(fmtDate(d, tz, { day: '2-digit' }))}</b><small>${esc(fmtDate(d, tz, { weekday: 'short' }).toUpperCase())}</small></div>
   </button>`;
@@ -2031,7 +2033,7 @@ async function startShared(token) {
   $('#panelBody').innerHTML = '<div class="loading"><span></span>Opening the shared flight…</div>';
   try {
     const r = await apiFetch('/api/shared/' + encodeURIComponent(token), { headers: { Authorization: '' }, noSignOut: true });
-    SHARED = { token, by: r.by }; FLIGHTS = [r.flight]; DETAIL = r.flight.id;
+    SHARED = { token, by: r.by }; FLIGHTS = [FlightLive.saneTimes(r.flight)]; DETAIL = r.flight.id;
     document.title = `${prettyNo(r.flight.number) || 'Flight'} ${codeOf(r.flight.from)} → ${codeOf(r.flight.to)} · FlightView`;
     $('#panel').classList.add('detail'); render(); setDetent(desktop() ? 'full' : 'half', false); fitView(false);
     setInterval(tick, 30000);
@@ -2039,5 +2041,5 @@ async function startShared(token) {
 }
 async function liveShared() {
   const f = FLIGHTS[0]; if (!f) return;
-  try { const r = await apiFetch('/api/shared/' + encodeURIComponent(SHARED.token), { headers: { Authorization: '' }, noSignOut: true }); FLIGHTS = [r.flight]; render(); } catch {}
+  try { const r = await apiFetch('/api/shared/' + encodeURIComponent(SHARED.token), { headers: { Authorization: '' }, noSignOut: true }); FLIGHTS = [FlightLive.saneTimes(r.flight)]; render(); } catch {}
 }

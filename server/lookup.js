@@ -126,8 +126,11 @@ function adbFlight(f, date) {
   // but while a flight is still in the air the arrival runwayTime is an estimate (seen on real responses), so it only
   // counts as actual once the flight has arrived.
   const gone = /^(departed|en-route|arrived|diverted)$/.test(status), there = status === 'arrived';
-  const est_dep = adbTime(d, 'revisedTime') || adbTime(d, 'predictedTime');
-  const est_arr = adbTime(a, 'revisedTime') || (there ? null : adbTime(a, 'runwayTime')) || adbTime(a, 'predictedTime');
+  // predictedTime is AeroDataBox's own model: only within a day of departure (weeks out it has put the arrival at the
+  // departure time). revisedTime is the airline's own update and always counts.
+  const near = Math.abs(Date.parse(sched_dep) - Date.now()) < 864e5 || gone;
+  const est_dep = adbTime(d, 'revisedTime') || (near ? adbTime(d, 'predictedTime') : null);
+  const est_arr = adbTime(a, 'revisedTime') || (there ? null : adbTime(a, 'runwayTime')) || (near ? adbTime(a, 'predictedTime') : null);
   const act_dep = gone ? adbTime(d, 'runwayTime') || adbTime(d, 'revisedTime') : null, act_arr = there ? adbTime(a, 'runwayTime') || adbTime(a, 'revisedTime') : null;
   if (status === 'scheduled' && est_dep && sched_dep && Date.parse(est_dep) - Date.parse(sched_dep) >= 15 * 6e4) status = 'delayed';
   const model = str(f.aircraft?.model), reg = str(f.aircraft?.reg).toUpperCase();

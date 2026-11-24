@@ -61,3 +61,21 @@ test('the Swift side decodes exactly this shape (app/targets/widget/FlightShared
   assert.deepEqual(vars(block('struct FlightActivityAttributes')), Object.keys((await import('../live.js')).liveAttrs(f)).sort());
   assert.deepEqual(vars(block('struct LiveItem')), Object.keys(liveItem(f, NOW)).sort());
 });
+
+test('an impossible estimated arrival is dropped (AeroDataBox predicted UA2337 SMF-IAD to arrive as it left)', async () => {
+  const { saneTimes } = await import('../live.js');
+  const f = flight({ sched_dep: '2026-12-12T16:20:00Z', sched_arr: '2026-12-12T21:18:00Z', est_arr: '2026-12-12T16:20:00Z' });
+  assert.equal(liveState(f, NOW).arr, Date.parse('2026-12-12T21:18:00Z') / 1000); // the shape ignores it
+  saneTimes(f); assert.equal(f.est_arr, null);
+  // A plausible delay stays.
+  const g = saneTimes(flight({ sched_dep: '2026-12-12T16:20:00Z', sched_arr: '2026-12-12T21:18:00Z', est_dep: '2026-12-12T17:00:00Z', est_arr: '2026-12-12T21:58:00Z' }));
+  assert.equal(g.est_dep, '2026-12-12T17:00:00Z'); assert.equal(g.est_arr, '2026-12-12T21:58:00Z');
+  // An estimated departure days away from the schedule goes.
+  assert.equal(saneTimes(flight({ sched_dep: '2026-12-12T16:20:00Z', est_dep: '2026-12-20T16:20:00Z' })).est_dep, null);
+});
+
+test('a refresh clears an estimate the source no longer gives, and keeps actual times', () => {
+  const f = flight({ est_arr: iso(NOW + 2 * H), act_dep: iso(NOW - H) });
+  applyLeg(f, { from: ap('SMF', 'Sacramento'), to: ap('IAD', 'Dulles'), sched_dep: f.sched_dep, sched_arr: f.sched_arr, est_dep: null, est_arr: null, act_dep: null, status: 'en-route' });
+  assert.equal(f.est_arr, null); assert.equal(f.act_dep, iso(NOW - H));
+});

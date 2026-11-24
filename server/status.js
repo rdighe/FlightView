@@ -4,6 +4,7 @@
 import { aerodataboxByReg, aerodataboxLookup, cached, getJson, livePosition, UpstreamError } from './lookup.js';
 import { distanceKm, localToUtc } from './data.js';
 import { flightstatsLeg, fsEnabled } from './flightstats.js';
+import { saneTimes } from './live.js';
 
 const MIN = 6e4, HOUR = 36e5, DAY = 864e5;
 const T = s => (s ? Date.parse(s) : NaN);
@@ -50,7 +51,11 @@ export function clockStatus(f, now = Date.now()) {
 
 /** Copy live data from a leg onto a stored flight. */
 export function applyLeg(f, leg) {
-  for (const k of ['sched_dep', 'sched_arr', 'est_dep', 'est_arr', 'act_dep', 'act_arr', 'distance_km', 'duration_min']) if (leg[k] != null) f[k] = leg[k];
+  for (const k of ['sched_dep', 'sched_arr', 'act_dep', 'act_arr', 'distance_km', 'duration_min']) if (leg[k] != null) f[k] = leg[k];
+  // A source's estimates replace the stored ones, absent included: an estimate it no longer gives (or that was wrong)
+  // doesn't linger. Then anything impossible is dropped (live.js saneTimes).
+  for (const k of ['est_dep', 'est_arr']) f[k] = leg[k] ?? null;
+  saneTimes(f);
   for (const k of ['dep_terminal', 'dep_gate', 'arr_terminal', 'arr_gate', 'baggage']) if (leg[k]) f[k] = leg[k];
   f.status = leg.status === 'unknown' ? clockStatus({ ...f, status: f.status === 'cancelled' || f.status === 'diverted' ? 'scheduled' : f.status }) : leg.status;
   if (leg.aircraft) f.aircraft = { name: leg.aircraft.name || f.aircraft?.name || '', code: f.aircraft?.code || '', reg: leg.aircraft.reg || f.aircraft?.reg || '' };

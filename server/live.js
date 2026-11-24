@@ -13,7 +13,22 @@ const first = (...v) => v.find(x => isFinite(x));
 const code = a => a?.iata || a?.icao || '';
 const pretty = n => String(n || '').replace(/^([A-Z0-9]{2})(\d)/, '$1 $2');
 
+/** Estimates that can be right. A provider's statistical prediction weeks before a flight can put the arrival at the
+ *  departure time (seen: AeroDataBox, UA2337 SMF-IAD, "arriving" 11:20 local on a 5 h flight). Dropped: an estimated
+ *  departure more than 3 h before or 48 h after the schedule; an estimated arrival less than half the flight time after
+ *  departure, or more than 12 h past it. Actual times are kept (they are what happened). */
+export function saneTimes(f) {
+  const H = 36e5, sd = P(f.sched_dep), sa = P(f.sched_arr);
+  const block = isFinite(sd) && isFinite(sa) && sa > sd ? sa - sd : (f.duration_min || 0) * 6e4;
+  const ed = P(f.est_dep);
+  if (isFinite(ed) && isFinite(sd) && (ed < sd - 3 * H || ed > sd + 48 * H)) f.est_dep = null;
+  const dep = first(P(f.act_dep), P(f.est_dep), sd), ea = P(f.est_arr);
+  if (isFinite(ea) && isFinite(dep) && block > 0 && (ea - dep < block * 0.5 || ea - dep > block + 12 * H)) f.est_arr = null;
+  return f;
+}
+
 export function liveTimes(f) {
+  f = saneTimes({ ...f });
   const sd = P(f.sched_dep), sa = P(f.sched_arr);
   const dep = first(P(f.act_dep), P(f.est_dep), sd);
   const arr = first(P(f.act_arr), P(f.est_arr), isFinite(dep) && isFinite(sd) && isFinite(sa) ? dep + (sa - sd) : NaN, sa);
