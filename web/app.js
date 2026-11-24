@@ -491,6 +491,8 @@ function fitCard(d = detent, anim = true) {
 }
 function snapPanel(h, vy) {
   const list = detents(), hs = panelHeights();
+  // Pulled well below its lowest stop (or flung down from it): put the card away and show just the map.
+  if (!SHARED && (h < hs.card - 48 || (vy > .5 && h < hs.card - 8))) { setDetent(list[0], false); return showGlobe(); }
   let best = list.reduce((a, d) => (Math.abs(hs[d] - h) < Math.abs(hs[a] - h) ? d : a), list[0]);
   if (Math.abs(vy) > .5) { const i = list.indexOf(best); best = list[Math.max(0, Math.min(list.length - 1, i + (vy < 0 ? 1 : -1)))]; }
   setDetent(best);
@@ -511,7 +513,7 @@ function initPanel() {
   $('#sizeBtn').onclick = () => { setDetent(detent === 'full' ? 'card' : 'full'); if (detent === 'card') body.scrollTop = 0; };
   // Drag the card by its head (mouse or touch) between its stops.
   const grab = { y: 0, h: 0, on: false, moved: false, t: 0, vy: 0 };
-  const dragTo = (h, dy, t0, t) => { const hs = panelHeights(); p.style.height = Math.max(hs.card - 60, Math.min(hs.full, h)) + 'px'; grab.vy = dy / Math.max(1, t - t0); };
+  const dragTo = (h, dy, t0, t) => { const hs = panelHeights(); p.style.height = Math.max(hs.card * .35, Math.min(hs.full, h)) + 'px'; grab.vy = dy / Math.max(1, t - t0); };
   head.addEventListener('pointerdown', e => { if (desktop() || e.button || e.target.closest('#sizeBtn')) return; grab.on = true; grab.moved = false; grab.y = e.clientY; grab.h = p.getBoundingClientRect().height; grab.t = e.timeStamp; grab.vy = 0; });
   addEventListener('pointermove', e => {
     if (!grab.on) return; const dy = e.clientY - grab.y;
@@ -533,7 +535,7 @@ function initPanel() {
     if (!tg.on) return; const y = e.touches[0].clientY, dy = y - tg.y;
     if (!tg.drag) {
       if (Math.abs(dy) < 6) return;
-      const compact = !DETAIL && detent === 'card', pullDown = dy > 0 && tg.top <= 0 && body.scrollTop <= 0 && detent !== detents()[0];
+      const compact = !DETAIL && detent === 'card', pullDown = dy > 0 && tg.top <= 0 && body.scrollTop <= 0;
       if ((!compact && !pullDown) || e.target.closest('input, select, textarea')) { tg.on = false; return; }
       Object.assign(tg, { drag: true, y, t: e.timeStamp, h: p.getBoundingClientRect().height }); p.classList.toggle('anim', false); flushRest();
       e.preventDefault(); return;
@@ -674,15 +676,20 @@ function renderTab() {
     const up = FLIGHTS.filter(f => isUpcoming(f, t)), top = requestsHTML();
     if (!up.length) { body.innerHTML = `<div class="sum">${top}${emptyState('up')}</div>${moreHint("Pull up for friends' flights")}<div class="rest"></div>`; fitCard(); return deferRest(el => { el.innerHTML = friendsSection(t); }); }
     const conn = new Map(connections().map(c => [c.a.id, c]));
-    const [next, ...rest] = up, n = up.length, hint = rest.length ? `Pull up for all ${n} upcoming flights` : "Pull up for friends' flights";
-    body.innerHTML = `<div class="sum">${top}${heroPass(next)}${conn.has(next.id) ? connStrip(conn.get(next.id)) : ''}</div>${moreHint(hint)}<div class="rest"></div>`;
+    // A connection keeps its legs together: the onward leg sits right under the strip, never behind a month heading.
+    const [next, ...later] = up, n = up.length, joins = (a, b) => conn.get(a?.id)?.b.id === b?.id;
+    const lead = joins(next, later[0]) ? later[0] : null, rest = lead ? later.slice(1) : later;
+    const hint = rest.length ? `Pull up for all ${n} upcoming flights` : "Pull up for friends' flights";
+    body.innerHTML = `<div class="sum">${top}${heroPass(next)}${lead ? connStrip(conn.get(next.id)) + `<div class="stubs">${stub(lead)}${conn.has(lead.id) && !rest.length ? connStrip(conn.get(lead.id)) : ''}</div>` : ''}</div>${moreHint(hint)}<div class="rest"></div>`;
     fitCard();
     deferRest(el => {
-      let html = '', month = '';
+      let html = '', month = '', prev = lead || next;
+      if (lead && joins(lead, rest[0])) { month = fmtDate(depT(rest[0]), rest[0].from?.tz, { month: 'long', year: 'numeric' }); html += `<div class="stubs">${connStrip(conn.get(lead.id))}`; }
       for (const f of rest) {
         const m = fmtDate(depT(f), f.from?.tz, { month: 'long', year: 'numeric' });
-        if (m !== month) { html += `${month ? '</div>' : ''}<h3 class="group">${esc(m)}</h3><div class="stubs">`; month = m; }
+        if (m !== month && !joins(prev, f)) { html += `${month ? '</div>' : ''}<h3 class="group">${esc(m)}</h3><div class="stubs">`; month = m; }
         html += stub(f) + (conn.has(f.id) ? connStrip(conn.get(f.id)) : '');
+        prev = f;
       }
       if (month) html += '</div>';
       el.innerHTML = `${html}<p class="panel-foot">${n} upcoming ${n === 1 ? 'flight' : 'flights'}</p>${friendsSection(t)}`;
