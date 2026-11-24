@@ -1,7 +1,8 @@
 // FlightView API. Everything needs a TripBook session (auth.js) except config, shared flights and the airport and
 // airline search, which hold nothing personal.
 //
-//   GET    /api/config                    -> {liveStatus}
+//   GET    /api/config                    -> {liveStatus, appleMaps}
+//   GET    /api/mapkit-token              -> {token} for Apple Maps (MapKit JS), or 404 when it is not set up
 //   GET    /api/airports?q=               -> [Airport]                       public
 //   GET    /api/airlines?q=               -> [{iata, icao, name, callsign}]  public
 //   GET    /api/shared/:token             -> {flight, by}                    public
@@ -25,6 +26,7 @@
 //   *      /api/friends/...               friends' flights (friends.js)
 //   DELETE /api/me                        delete all of this user's FlightView data
 import { authenticate, tripbook } from './auth.js';
+import { mapkitConfigured, mapkitToken } from './mapkit.js';
 import { bookingDrafts, parseBooking, parsePass } from './parse-booking.js';
 import { forgetFriends, handleFriends, rememberUser } from './friends.js';
 import { inboxItems } from './inbox.js';
@@ -185,7 +187,7 @@ export async function handleApi(req, env, url) {
   const M = req.method, q = url.searchParams.get('q') || '';
   const pub = { 'Cache-Control': 'public, max-age=3600' };
 
-  if (path[0] === 'config' && M === 'GET') return json({ liveStatus: !!env.AERODATABOX_KEY });
+  if (path[0] === 'config' && M === 'GET') return json({ liveStatus: !!env.AERODATABOX_KEY, appleMaps: mapkitConfigured(env) });
   if (path[0] === 'airports' && M === 'GET') return json(searchAirports(q.slice(0, 60)), 200, pub);
   if (path[0] === 'airlines' && M === 'GET') return json(searchAirlines(q.slice(0, 60)), 200, pub);
   if (path[0] === 'shared' && path[1] && M === 'GET') {
@@ -200,6 +202,7 @@ export async function handleApi(req, env, url) {
   catch (e) { console.error(e); return err(503, 'Sign-in is unavailable right now; try again in a moment'); }
   if (!me) return err(401, 'Please sign in');
   const body = async () => { try { return await req.json(); } catch { return {}; } };
+  if (path[0] === 'mapkit-token' && M === 'GET') return mapkitConfigured(env) ? json(await mapkitToken(env)) : err(404, 'Apple Maps is not set up on this server');
   try { await rememberUser(env, me); } catch (e) { console.error('fv_users', e.message); } // email -> account, for friends and the inbox
 
   try {

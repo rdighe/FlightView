@@ -227,13 +227,18 @@ function mapStyle() {
   };
 }
 function initMap() {
+  if (map || MK || MK_STATE === 'loading') return;
+  if (mapPref() === 'apple' && !new URLSearchParams(location.search).get('share')) return initAppleMap();
+  initGlobe();
+}
+function initGlobe() {
   if (map) return;
   if (typeof maplibregl === 'undefined') { $('#map').innerHTML = '<p class="map-off">The map needs one online visit first.</p>'; return; }
   cacheProtocol();
   map = new maplibregl.Map({ container: 'map', style: mapStyle(), center: [10, 28], zoom: desktop() ? 1.6 : 1.1, minZoom: -1, maxZoom: 12, maxPitch: 0,
     attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false, touchPitch: false, fadeDuration: 150, renderWorldCopies: false });
   map.touchZoomRotate.disableRotation(); map.keyboard.disableRotation();
-  map.on('load', () => { mapLoaded = true; drawMap(); $('#map .maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'); });
+  map.on('load', () => { mapLoaded = true; drawMap(); fitView(false); $('#map .maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'); });
   map.on('click', 'hit', e => { e.preventDefault(); const id = e.features?.[0]?.properties?.id; if (id) openDetail(id); });
   map.on('click', e => { if (!e.defaultPrevented && !SHARED) showGlobe(); });
   map.on('mouseenter', 'hit', () => { map.getCanvas().style.cursor = 'pointer'; });
@@ -241,6 +246,107 @@ function initMap() {
   MAP_READY = true;
   window.onThemeChange = () => drawMap();
 }
+/* ================= Apple Maps (MapKit JS) =================
+   Settings > Map picks Apple Maps (the default) or the satellite globe. Apple Maps needs a token from our server
+   (/api/mapkit-token, signed with a MapKit key); until the server has one, or if MapKit can't load, the globe is
+   used instead and Settings says why. The drawing pass (D) is the same for both; only the hand-over differs. */
+let MK = null, MK_STATE = '', MK_SEL = 0;
+const mapPref = () => LS.get('fv:map') || 'apple';
+function loadMapKit() {
+  if (window.mapkit?.Map) return Promise.resolve();
+  return new Promise((res, rej) => {
+    window.__fvMapKit = () => res();
+    const s = document.createElement('script');
+    s.src = 'https://cdn.apple-mapkit.com/mk/5.x.x/mapkit.core.js'; s.crossOrigin = 'anonymous';
+    s.dataset.libraries = 'map,annotations,overlays'; s.dataset.callback = '__fvMapKit';
+    s.onerror = () => rej(new Error('MapKit did not load'));
+    document.head.appendChild(s);
+  });
+}
+async function initAppleMap() {
+  MK_STATE = 'loading';
+  const fail = why => { if (MK_STATE === 'failed') return; MK_STATE = 'failed'; MK_WHY = why; try { MK?.destroy(); } catch {} MK = null; $('#map').innerHTML = ''; initGlobe(); };
+  try {
+    const tok = await apiFetch('/api/mapkit-token', { noSignOut: true }).catch(e => { throw new Error(e.status === 404 ? 'not set up' : 'unavailable'); });
+    await loadMapKit();
+    if (!initAppleMap.done) {
+      initAppleMap.done = true;
+      mapkit.init({ authorizationCallback: done => { if (tok.token && !initAppleMap.used) { initAppleMap.used = true; return done(tok.token); } apiFetch('/api/mapkit-token', { noSignOut: true }).then(r => done(r.token)).catch(() => done('')); } });
+      mapkit.addEventListener('error', e => { console.warn('MapKit', e.status); if (!MK || !mapLoaded) fail(e.status === 'Unauthorized' ? 'key rejected' : 'unavailable'); });
+    }
+    if (MK_STATE === 'failed') return;
+    MK = new mapkit.Map($('#map'), {
+      mapType: mapkit.Map.MapTypes.Hybrid, showsCompass: mapkit.FeatureVisibility.Hidden, showsScale: mapkit.FeatureVisibility.Hidden,
+      showsZoomControl: false, showsMapTypeControl: false, showsUserLocationControl: false, isRotationEnabled: false, showsPointsOfInterest: false,
+      region: new mapkit.CoordinateRegion(new mapkit.Coordinate(28, 10), new mapkit.CoordinateSpan(140, 300)),
+    });
+    MK.addEventListener('select', e => {
+      MK_SEL = performance.now();
+      const d = e.overlay?.data || e.annotation?.data;
+      if (e.overlay) MK.selectedOverlay = null; if (e.annotation) MK.selectedAnnotation = null;
+      if (d?.id) openDetail(d.id); else d?.onClick?.();
+    });
+    // A tap on the map itself (not on a route or a marker) puts the cards away, as with the globe.
+    MK.addEventListener('single-tap', () => setTimeout(() => { if (performance.now() - MK_SEL > 300 && !SHARED) showGlobe(); }, 60));
+    MK_STATE = 'ready'; mapLoaded = true; MAP_READY = true;
+    drawMap(); fitView(false);
+  } catch (e) { fail(e.message); }
+}
+let MK_WHY = '';
+const wrapLon = l => ((l + 540) % 360) - 180;
+/* Lines arrive with continuous longitudes (they may run past ±180); MapKit wants them split at the date line. */
+function mkSegments(coords) {
+  const out = []; let cur = [];
+  coords.forEach(([lo, la], i) => {
+    if (i && Math.abs(wrapLon(lo) - wrapLon(coords[i - 1][0])) > 180) { out.push(cur); cur = []; }
+    cur.push(new mapkit.Coordinate(la, wrapLon(lo)));
+  });
+  if (cur.length) out.push(cur);
+  return out.filter(s => s.length > 1);
+}
+function mkDraw(d) {
+  MK.removeOverlays(MK.overlays); MK.removeAnnotations(MK.annotations);
+  const ov = [], an = [];
+  for (const f of d.lines) {
+    const p = f.properties, dash = p.k === 'dot' ? [0.01, p.w * 2.6] : p.k === 'dash' ? [p.w * 2.4, p.w * 2.4] : [];
+    const style = new mapkit.Style({ strokeColor: p.c, strokeOpacity: p.o, lineWidth: p.w, lineCap: p.k === 'dash' ? 'butt' : 'round', lineJoin: 'round', lineDash: dash });
+    mkSegments(f.geometry.coordinates).forEach(s => ov.push(new mapkit.PolylineOverlay(s, { style, enabled: false })));
+  }
+  for (const f of d.hit) {
+    const style = new mapkit.Style({ strokeColor: '#000', strokeOpacity: 0.01, lineWidth: 18 });
+    mkSegments(f.geometry.coordinates).forEach(s => ov.push(new mapkit.PolylineOverlay(s, { style, data: { id: f.properties.id } })));
+  }
+  // Annotations are placed by their bottom centre, so each is a 0 × 0 anchor with its content centred on it.
+  const anchor = inner => { const a = document.createElement('div'); a.style.cssText = 'position:relative;width:0;height:0;overflow:visible'; inner.style.position = 'absolute'; inner.style.left = '0'; inner.style.top = '0'; inner.style.transform = 'translate(-50%,-50%)'; a.appendChild(inner); return a; };
+  const opts = { calloutEnabled: false, enabled: false, displayPriority: mapkit.Annotation.DisplayPriority.Required, collisionMode: mapkit.Annotation.CollisionMode.None };
+  for (const f of d.aps) {
+    const p = f.properties, size = Math.round((p.r + p.w) * 2), el = document.createElement('div');
+    el.style.cssText = `width:${size}px;height:${size}px;border-radius:50%;box-sizing:border-box;background:${p.f};border:${p.w}px solid ${p.c};opacity:${p.o}`;
+    an.push(new mapkit.Annotation(new mapkit.Coordinate(f.geometry.coordinates[1], wrapLon(f.geometry.coordinates[0])), () => anchor(el), opts));
+  }
+  for (const m of d.markers) {
+    if (m.onClick) m.el.addEventListener('click', () => { MK_SEL = performance.now(); });
+    an.push(new mapkit.Annotation(new mapkit.Coordinate(m.lat, wrapLon(m.lon)), () => anchor(m.el), { ...opts, title: m.title || '' }));
+  }
+  MK.addOverlays(ov); MK.addAnnotations(an);
+}
+/* Fit the points (continuous longitudes) in the space the card leaves. */
+function mkFit(pts, padding, animate, sel) {
+  MK.padding = new mapkit.Padding(padding.top, padding.right, padding.bottom, padding.left);
+  if (!pts.length) return MK.setRegionAnimated(new mapkit.CoordinateRegion(new mapkit.Coordinate(28, 10), new mapkit.CoordinateSpan(140, 300)), animate);
+  const la = pts.map(p => p[0]), lo = pts.map(p => p[1]);
+  const n = Math.max(...la), s = Math.min(...la), e = Math.max(...lo), w = Math.min(...lo);
+  const latSpan = Math.min(170, Math.max(sel ? 1.5 : 4, (n - s) * 1.15)), lonSpan = Math.min(360, Math.max(sel ? 1.5 : 4, (e - w) * 1.15));
+  MK.setRegionAnimated(new mapkit.CoordinateRegion(new mapkit.Coordinate((n + s) / 2, wrapLon((e + w) / 2)), new mapkit.CoordinateSpan(latSpan, lonSpan)), animate);
+}
+/* Switch providers in place (from Settings). */
+function switchMap() {
+  try { MK?.destroy(); } catch {} MK = null;
+  try { map?.remove(); } catch {} map = null;
+  mapLoaded = false; MARKERS = []; MK_STATE = ''; MK_WHY = ''; $('#map').innerHTML = '';
+  initMap();
+}
+
 /* A drawing pass collects lines, airport dots and HTML markers, then hands them to the map in one go. */
 let D = null;
 const LL = pts => pts.map(p => [p[1], p[0]]);
@@ -251,7 +357,7 @@ function pin(lat, lon, html, { size = 0, title, onClick, z = 0 } = {}) {
   const el = document.createElement('div'); el.style.cssText = `width:${size}px;height:${size}px;z-index:${z}`; el.innerHTML = html;
   if (title) { el.title = title; el.setAttribute('aria-label', title); }
   if (onClick) { el.style.cursor = 'pointer'; el.addEventListener('click', e => { e.stopPropagation(); onClick(); }); }
-  D.markers.push(new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat([lon, lat]));
+  D.markers.push({ lat, lon, el, size, title, onClick });
 }
 const apLabel = a => pin(a.lat, a.lon, `<span class="ap-label">${esc(codeOf(a))}</span>`, { z: 1 });
 /* Where a flight in the air is: its live position when there is one, else estimated from the clock along the arc. */
@@ -268,7 +374,7 @@ function planeAt(f) {
   return { lat: p[0], lon, hdg: bearing(p, q), fr };
 }
 function drawMap() {
-  if (!map || !mapLoaded) return;
+  if (!(MK || (map && mapLoaded))) return;
   D = { lines: [], aps: [], hit: [], markers: [] };
   // Over satellite imagery the "ink" lines are light, whatever the theme.
   const accent = cssVar('--accent-map') || cssVar('--accent'), ink = cssVar('--map-ink') || '#fff', ground = cssVar('--map-dot') || cssVar('--ground');
@@ -314,21 +420,23 @@ function drawMap() {
   }
   if (!SHARED) drawFriends(sel);
   const fc = features => ({ type: 'FeatureCollection', features });
+  if (MK) { mkDraw(D); D = null; return; }
   map.getSource('lines').setData(fc(D.lines)); map.getSource('aps').setData(fc(D.aps)); map.getSource('hit').setData(fc(D.hit));
-  MARKERS.forEach(m => m.remove()); MARKERS = D.markers; MARKERS.forEach(m => m.addTo(map));
+  MARKERS.forEach(m => m.remove()); MARKERS = D.markers.map(m => new maplibregl.Marker({ element: m.el, anchor: 'center' }).setLngLat([m.lon, m.lat]).addTo(map));
   D = null;
 }
 /* Fit the map to what the panel is about, leaving room for the panel. */
 function fitView(animate = true) {
-  if (!map) return;
+  if (!map && !MK) return;
   const sel = DETAIL && flightById(DETAIL);
   let fl = sel ? [sel] : TAB === 'up' ? [...FLIGHTS, ...FFLIGHTS].filter(f => isUpcoming(f) && !cancelled(f)) : TAB === 'past' ? FLIGHTS.filter(f => !isUpcoming(f)) : FLIGHTS;
   if (!fl.length) fl = FLIGHTS;
   const pts = fl.filter(f => okPt(f.from) && okPt(f.to)).flatMap(f => arc(f.from, f.to));
   const inb = sel && INBOUND[sel.id]?.data; if (inb?.state === 'known' && inb.airborne && okPt(inb.inbound.from)) pts.push([inb.inbound.from.lat, inb.inbound.from.lon]);
-  map.resize();
+  if (map) map.resize();
   const padding = desktop() ? { left: (GLOBE ? $('#seg').getBoundingClientRect().right : $('#panel').getBoundingClientRect().right) + 40, top: 90, right: 80, bottom: 50 }
     : { left: 28, top: 80 + safeTop(), right: 28, bottom: panelShown() + 28 };
+  if (MK) return mkFit(pts, padding, animate, sel);
   const opts = { padding, duration: animate ? 900 : 0, essential: true };
   if (!pts.length) return map.easeTo({ center: [10, 28], zoom: desktop() ? 1.6 : 1.1, ...opts });
   // Centre on the points' middle on the sphere and size the globe so the farthest point fits the space beside the
@@ -1815,6 +1923,8 @@ function settingsSheet() {
       <div class="set-group"><div class="set-row"><span>Appearance</span>${seg('theme', [['light', 'Light'], ['dark', 'Dark'], ['system', 'System']], PREF.theme)}</div>
         <div class="set-row"><span>Distance</span>${seg('units', [['km', 'km'], ['mi', 'mi']], PREF.units)}</div>
         <div class="set-row"><span>Clock</span>${seg('clock', [['24', '24 h'], ['12', '12 h']], PREF.clock)}</div>
+        <div class="set-row"><span>Map</span>${seg('mapsrc', [['apple', 'Apple Maps'], ['globe', 'Globe']], mapPref())}</div>
+        <p class="set-note" id="mapNote"${mapPref() === 'apple' && MK_STATE === 'failed' ? '' : ' hidden'}>Showing the globe: Apple Maps is ${MK_WHY === 'not set up' ? 'not set up on the server yet' : MK_WHY === 'key rejected' ? 'set up, but Apple rejected its key' : 'unavailable right now'}.</p>
         ${NATIVE ? `<label class="set-row"><span>Lock with Face ID</span><input type="checkbox" class="switch" name="lock" ${lockOn ? 'checked' : ''}></label>` : ''}</div>
       ${alertsGroup()}
       <div class="menu-list">${row('data-x="friends"', 'people', 'Friends', friendsSummary())}</div>
@@ -1830,6 +1940,7 @@ function settingsSheet() {
       api.el.addEventListener('change', e => {
         const t = e.target; if (t.name === 'theme') { LS.set('fv:theme', t.value); applyTheme(t.value); }
         if (t.name === 'units') { LS.set('fv:units', t.value); render(); }
+        if (t.name === 'mapsrc') { LS.set('fv:map', t.value); $('#mapNote', api.el)?.setAttribute('hidden', ''); switchMap(); }
         if (t.name === 'clock') { LS.set('fv:clock', t.value); render(); apiFetch('/api/alerts', { method: 'PUT', body: JSON.stringify({ prefs: { clock: t.value } }) }).catch(() => {}); }
         if (t.name === 'lock') { postNative({ type: 'lock', enabled: t.checked }); window.fvNative = { ...(window.fvNative || {}), lock: t.checked }; }
       });

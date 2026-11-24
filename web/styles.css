@@ -428,7 +428,8 @@ a.menu-item > .ic:last-child { margin-left: auto; color: var(--ink-3); }
 .al-intro > .ic { color: var(--accent); margin-top: 1px; }
 .al-intro p { margin: 0; font-size: 14.5px; color: var(--ink-2); text-wrap: pretty; }
 .al-dev { display: block; margin-top: 6px; font-size: 13px; font-weight: 650; color: var(--ink); }
-.al-intro + .set-row { border-top: 1px solid var(--line); }
+.al-intro + .set-note { margin: 0; padding: 0 0 12px; font-size: 13px; color: var(--ink-3); }
+.set-row { border-top: 1px solid var(--line); }
 .al-row { min-height: 60px; padding: 9px 0; }
 .al-row small { display: block; margin-top: 1px; font-size: 13px; font-weight: 400; color: var(--ink-3); }
 .switch:disabled { opacity: .45; cursor: default; }
