@@ -9,6 +9,7 @@ import { aerodataboxLookup, pruneAdbCache, UpstreamError } from './lookup.js';
 import { applyLeg, arrMs, connections, depMs, hasDeparted, hasLanded, matchLeg, refreshTtl } from './status.js';
 import { flightstatsLeg, fsEnabled } from './flightstats.js';
 import { friendWatchers } from './friends.js';
+import { pushLiveActivities } from './liveactivity.js';
 
 const MIN = 6e4, HOUR = 36e5, DAY = 864e5;
 const T = s => (s ? Date.parse(s) : NaN);
@@ -187,6 +188,9 @@ export async function runAlerts(env, now = Date.now()) {
     }
     for (let i = 0; i < saves.length; i += 50) await env.DB.batch(saves.slice(i, i + 50));
   }
+
+  // Live Activities on the Lock Screen and in the Dynamic Island follow the refreshed flights (liveactivity.js).
+  try { await pushLiveActivities(env, flights, now); } catch (e) { console.error('live activities', e.message); }
 
   // What has been sent already.
   const logs = new Map();

@@ -43,7 +43,7 @@ export function liveState(f, now = Date.now()) {
 
 export function liveAttrs(f) {
   return { id: String(f.id || ''), number: pretty(f.number), airline: f.airline?.name || '', fromCode: code(f.from), fromCity: f.from?.city || '',
-    toCode: code(f.to), toCity: f.to?.city || '', seat: f.seat || '' };
+    toCode: code(f.to), toCity: f.to?.city || '', fromTz: f.from?.tz || '', toTz: f.to?.tz || '', seat: f.seat || '' };
 }
 
 /** Both halves together, for the widgets. */

@@ -100,6 +100,7 @@ function signOut() {
   // This phone stops getting push alerts for this account (best effort: the page is about to go).
   const push = LS.get('fv:push');
   if (push) { fetch(API + '/api/push-tokens', { method: 'DELETE', keepalive: true, headers: { 'Content-Type': 'application/json', Authorization: authHeader() }, body: JSON.stringify({ token: push }) }).catch(() => {}); LS.del('fv:push'); }
+  postNative({ type: 'live', items: [], auth: '' }); // the iPhone app clears its widgets and ends Live Activities
   LS.del('tb:session'); LS.del('fv:c:flights');
   if (HOSTED) location.replace('/travel/'); else location.replace(BASE);
 }

@@ -17,9 +17,18 @@
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "NSFaceIDUsageDescription": "FlightView can use Face ID to keep your flights private.",
-        "LSApplicationQueriesSchemes": ["tripbook"]
+        "LSApplicationQueriesSchemes": [
+          "tripbook"
+        ],
+        "NSSupportsLiveActivities": true,
+        "NSSupportsLiveActivitiesFrequentUpdates": true
       },
-      "usesAppleSignIn": true
+      "usesAppleSignIn": true,
+      "entitlements": {
+        "com.apple.security.application-groups": [
+          "group.com.rohanatstanford.flightview"
+        ]
+      }
     },
     "android": {
       "package": "com.rohanatstanford.flightview",
@@ -36,7 +45,10 @@
           "backgroundColor": "#F6F1E7",
           "image": "./assets/splash-icon.png",
           "imageWidth": 170,
-          "dark": { "backgroundColor": "#121110", "image": "./assets/splash-icon.png" }
+          "dark": {
+            "backgroundColor": "#121110",
+            "image": "./assets/splash-icon.png"
+          }
         }
       ],
       [
@@ -53,7 +65,8 @@
         }
       ],
       "expo-web-browser",
-      "expo-apple-authentication"
+      "expo-apple-authentication",
+      "@bacons/apple-targets"
     ],
     "runtimeVersion": {
       "policy": "appVersion"

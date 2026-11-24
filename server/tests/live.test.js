@@ -48,3 +48,16 @@ test('widget list: upcoming in order, recent landings kept, old ones dropped', (
   const old = flight({ id: 'old', sched_dep: iso(NOW - 30 * H), sched_arr: iso(NOW - 26 * H) });
   assert.deepEqual(liveFlights([a, old, b], NOW).map(f => f.id), ['b', 'a']);
 });
+
+test('the Swift side decodes exactly this shape (app/targets/widget/FlightShared.swift, and its copy in the module)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const swift = readFileSync(new URL('../../app/targets/widget/FlightShared.swift', import.meta.url), 'utf8');
+  const copy = readFileSync(new URL('../../app/modules/flight-live/ios/FlightShared.swift', import.meta.url), 'utf8');
+  assert.equal(copy, swift, 'the module copy of FlightShared.swift differs from the widget one');
+  const block = name => { const i = swift.indexOf(name); const body = swift.slice(swift.indexOf('{', i) + 1); let depth = 1, j = 0; for (; depth && j < body.length; j++) depth += body[j] === '{' ? 1 : body[j] === '}' ? -1 : 0; return body.slice(0, j); };
+  const vars = src => [...src.replace(/struct ContentState[\s\S]*$/, '').matchAll(/^\s*var (\w+): (String|Double)\b/gm)].map(m => m[1]).sort();
+  const f = flight();
+  assert.deepEqual(vars(block('struct ContentState')), Object.keys(liveState(f, NOW)).sort());
+  assert.deepEqual(vars(block('struct FlightActivityAttributes')), Object.keys((await import('../live.js')).liveAttrs(f)).sort());
+  assert.deepEqual(vars(block('struct LiveItem')), Object.keys(liveItem(f, NOW)).sort());
+});

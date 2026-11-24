@@ -16,6 +16,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import * as WebBrowser from 'expo-web-browser';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import html from './web/bundle';
+import FlightLive from './modules/flight-live'; // null in a binary built before the widgets existed
 
 // The page runs at the FlightView Worker's origin so storage and the API (same origin) work. The HTML itself is
 // bundled, so the app opens offline. Sign-in happens on TripBook's server.
@@ -178,15 +179,32 @@ export default function App() {
       web.current?.injectJavaScript('document.dispatchEvent(new Event("visibilitychange")); true;');
     });
     // Shared-flight links opened on the phone: https://flightview…/?share=<token> or flightview://share/<token>.
-    const onUrl = ({ url }) => { const m = /(?:share=|share\/)([\w-]{6,64})/.exec(url || ''); if (m) web.current?.injectJavaScript(`location.replace('/?share=' + ${JSON.stringify(m[1])}); true;`); };
+    const onUrl = ({ url }) => {
+      const m = /(?:share=|share\/)([\w-]{6,64})/.exec(url || ''); if (m) return web.current?.injectJavaScript(`location.replace('/?share=' + ${JSON.stringify(m[1])}); true;`);
+      // A widget or Live Activity tapped: flightview://flight/<id>.
+      const f = /flight\/([a-f0-9]{8,32})/.exec(url || ''); if (f) web.current?.injectJavaScript(`window.fvOpenFlight && window.fvOpenFlight(${JSON.stringify(f[1])}); true;`);
+    };
     Linking.getInitialURL().then(u => u && setTimeout(() => onUrl({ url: u }), 1500));
     const linkSub = Linking.addEventListener('url', onUrl);
     // Tapping a push alert opens its flight.
     const openFlight = r => { const id = r?.notification?.request?.content?.data?.flightId; if (typeof id === 'string' && /^[a-f0-9]{8,32}$/.test(id)) web.current?.injectJavaScript(`window.fvOpenFlight && window.fvOpenFlight(${JSON.stringify(id)}); true;`); };
     try { const r = Notifications.getLastNotificationResponse(); if (r) setTimeout(() => openFlight(r), 1500); } catch {}
     const tapSub = Notifications.addNotificationResponseReceivedListener(openFlight);
-    return () => { sub.remove(); linkSub.remove(); tapSub.remove(); };
+    // Live Activity push tokens (each activity's, and the device's push-to-start one) go to the server through the
+    // page, which has the session. Kept until the page next reports in, in case it isn't loaded yet.
+    const liveSubs = FlightLive ? [
+      FlightLive.addListener('onActivityToken', e => { pendingTokens.current.push({ flightId: e.flightId, token: e.token }); flushTokens(); }),
+      FlightLive.addListener('onStartToken', e => { pendingTokens.current.push({ startToken: e.token }); flushTokens(); }),
+    ] : [];
+    return () => { sub.remove(); linkSub.remove(); tapSub.remove(); liveSubs.forEach(s => s.remove()); };
   }, [unlock, checkAlive]);
+
+  const pendingTokens = useRef([]), liveReady = useRef(false);
+  const flushTokens = useCallback(() => {
+    if (!liveReady.current || !pendingTokens.current.length) return;
+    const list = pendingTokens.current.splice(0);
+    web.current?.injectJavaScript(`window.fvLiveTokens && window.fvLiveTokens(${JSON.stringify(list)}); true;`);
+  }, []);
 
   const onMessage = useCallback(async e => {
     let m; try { m = JSON.parse(e.nativeEvent.data); } catch { return; }
@@ -196,6 +214,12 @@ export default function App() {
     }
     try {
       if (m.type === 'reminders' && Array.isArray(m.flights)) await scheduleFlights(m.flights, !!m.serverAlerts);
+      // Widgets and Live Activities (modules/flight-live): the next flights in the shape of server/live.js.
+      if (m.type === 'live' && FlightLive && Array.isArray(m.items)) {
+        const json = JSON.stringify(m.items);
+        if (m.auth) { FlightLive.setWidgetData(json, String(m.api || ''), String(m.auth)); liveReady.current = true; flushTokens(); await FlightLive.sync(json); }
+        else { liveReady.current = false; FlightLive.clear(); await FlightLive.endAll(); } // signed out
+      }
       if (m.type === 'push') { const t = await pushToken(); if (t) send('fvPushToken', t); }
       if (m.type === 'signin') {
         try {
@@ -212,7 +236,7 @@ export default function App() {
       if (m.type === 'save') { const uri = await writeTemp(m.name, m.b64); await Sharing.shareAsync(uri, { mimeType: m.mime, dialogTitle: m.name }); }
       if (m.type === 'openTripBook') await Linking.openURL('tripbook://').catch(() => Linking.openURL(TRIPBOOK + '/'));
     } catch (err) { console.warn('FlightView bridge', m.type, err); }
-  }, [remount]);
+  }, [remount, flushTokens]);
 
   // Keep the app inside the page; send everything else (TripBook, OpenStreetMap credits, mail) to iOS.
   const onNav = useCallback(req => {

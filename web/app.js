@@ -1060,6 +1060,9 @@ window.fvPushToken = async token => {
   if (!token || !/^(Exponent|Expo)PushToken\[/.test(token)) return;
   try { await apiFetch('/api/push-tokens', { method: 'POST', body: JSON.stringify({ token, platform: 'ios' }) }); LS.set('fv:push', token); PUSH = true; sendReminders(); } catch {}
 };
+/* Live Activity push tokens from the iPhone app (FlightLive): each activity's (per flight; they rotate) and the device's
+   push-to-start token. The server pushes status changes to them (server/liveactivity.js). */
+window.fvLiveTokens = list => { for (const t of list || []) apiFetch('/api/live-activities', { method: 'POST', body: JSON.stringify(t) }).catch(() => {}); };
 window.fvOpenFlight = async id => { if (!FLIGHTS.some(f => f.id === id)) await loadFlights(); if (FLIGHTS.some(f => f.id === id)) openDetail(id); };
 const ALERTS = [['gate', 'Gate and terminal', 'When they are assigned or change'], ['delay', 'Delays', 'Late by 15 min or more, or the estimate moves'],
   ['cancel', 'Cancellations and diversions', ''], ['depart', 'Takeoff', 'When your flight leaves the ground'], ['land', 'Landing and bags', 'With the baggage belt when known'],
