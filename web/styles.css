@@ -840,8 +840,9 @@ body.pp-open #app { visibility: hidden; }
 .an-hero .an-stat small, .an-hero .an-stat span { color: #C4BCAE; }
 .an-insights { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; padding: 26px 18px; }
 .an-insights > div + div { border-left: 1px solid var(--line-2); padding-left: 24px; }
-.an-insights small, .an-insights span { display: block; color: var(--ink-3); font-size: 16px; line-height: 1.45; }
-.an-insights b { display: block; margin: 8px 0; font: 700 clamp(26px, 3.2vw, 40px)/1.2 var(--display); letter-spacing: -.02em; }
+.an-insights small, .an-insights span { display: block; color: var(--ink-3); font-size: 18px; line-height: 1.45; }
+.an-insights > div { display: flex; flex-direction: column; justify-content: flex-end; }
+.an-insights b { display: block; margin: 8px 0; font: 700 clamp(30px, 3.6vw, 46px)/1.15 var(--display); letter-spacing: -.02em; }
 .an-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: stretch; }
 .an-card { min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 24px; }
 .an-card h2 { font: 700 25px/1.15 var(--display); letter-spacing: -.035em; margin: 8px 0 22px; }
@@ -954,9 +955,9 @@ body.pp-open #app { visibility: hidden; }
   .an-hero-stats .an-stat b { font-size: 23px; }
   .an-insights { gap: 15px; padding: 24px 5px; }
   .an-insights > div + div { padding-left: 15px; }
-  .an-insights small { font-size: 10px; min-height: 29px; }
-  .an-insights b { font-size: 17px; }
-  .an-insights span { font-size: 10px; }
+  .an-insights small { font-size: 12px; }
+  .an-insights b { font-size: 22px; }
+  .an-insights span { font-size: 13px; }
   .an-grid { grid-template-columns: 1fr; gap: 14px; }
   .an-card { padding: 20px; border-radius: 18px; }
   .an-card h2 { font-size: 24px; }
