@@ -207,5 +207,6 @@ extension LiveItem {
     toCode: "IAD", toCity: "Dulles", fromTz: "America/Los_Angeles", toTz: "America/New_York", seat: "23A", status: "scheduled",
     dep: Date.now.addingTimeInterval(3 * 3600).timeIntervalSince1970, arr: Date.now.addingTimeInterval(8 * 3600).timeIntervalSince1970,
     schedDep: Date.now.addingTimeInterval(3 * 3600).timeIntervalSince1970, schedArr: Date.now.addingTimeInterval(8 * 3600).timeIntervalSince1970,
-    gate: "B12", term: "B", arrGate: "", arrTerm: "", belt: "", aircraft: "Boeing 737-900", tail: "N68801", divertedTo: "", updated: Date.now.timeIntervalSince1970)
+    gate: "B12", term: "B", arrGate: "", arrTerm: "", belt: "", aircraft: "Boeing 737-900", tail: "N68801", divertedTo: "",
+    wxTemp: "", wxText: "", wxSymbol: "", wxHiLo: "", updated: Date.now.timeIntervalSince1970)
 }
