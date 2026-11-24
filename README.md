@@ -44,6 +44,18 @@ TripBook's server must list the FlightView pieces (already set in TripBook's `se
 **Preferences on this device:** `fv:theme` (light, dark or system), `fv:units` (km or mi), `fv:clock` (24 or 12), the
 last tab, and the flight list cache `fv:c:flights` (the app shows it first and refreshes in the background).
 
+**Apple Maps.** Settings (FlightView) or Menu > Map (TripBook) chooses Apple Maps, the default, or the app's own map. Apple Maps
+is MapKit JS, authorised by a token from this app's Worker (`GET /api/mapkit-token`, signed-in users only; `server/mapkit.js`,
+the same file in both apps). Until the Worker has a MapKit key, or if Apple rejects it, the app quietly uses its own map and the
+setting says why. To turn it on, in the Apple Developer account create a Maps ID and a key with MapKit JS enabled, then on each
+Worker (`cd server`):
+```sh
+wrangler secret put MAPKIT_TEAM_ID       # 10-character Team ID
+wrangler secret put MAPKIT_KEY_ID        # the key's ID
+wrangler secret put MAPKIT_PRIVATE_KEY   # paste the whole .p8 file
+```
+(or `MAPKIT_TOKEN` with a token made under Maps tokens in the developer account). No redeploy is needed after adding secrets.
+
 **Map.** A satellite globe in MapLibre GL (globe projection with an atmosphere), all free and keyless: imagery is
 EOX's [Sentinel-2 cloudless 2024](https://s2maps.eu) mosaic (CC BY-NC-SA 4.0, so non-commercial use only; to 10 m
 detail, which suits the map's zoom range), with faint country borders and names (cities from zoom 5) from
