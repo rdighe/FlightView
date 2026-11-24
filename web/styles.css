@@ -99,6 +99,10 @@ sup { font-size: .5em; vertical-align: super; margin-left: 1px; letter-spacing: 
 /* top bar: the brand pass and the account button */
 .topbar { position: absolute; z-index: 1000; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 10px; padding: calc(12px + var(--safe-t)) 16px 0; pointer-events: none; }
 .topbar > * { pointer-events: auto; }
+.app-switch { display: inline-grid; place-items: center; height: 44px; padding: 0 2px; border-radius: 10px; flex: none; }
+.app-switch .app-logo { display: block; height: 32px; width: auto; }
+.app-switch:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+
 .brand { text-decoration: none; display: inline-flex; }
 .brand-pass { --cut: 38px; display: inline-flex; align-items: center; height: 40px; border-radius: 9px; background: var(--pass); color: var(--pass-accent); box-shadow: 0 4px 14px rgba(27, 26, 23, .18);
   -webkit-mask: radial-gradient(circle 5px at calc(100% - var(--cut)) 0, #0000 97%, #000) top / 100% 51% no-repeat, radial-gradient(circle 5px at calc(100% - var(--cut)) 100%, #0000 97%, #000) bottom / 100% 51% no-repeat;
