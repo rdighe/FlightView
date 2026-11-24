@@ -127,6 +127,11 @@ sup { font-size: .5em; vertical-align: super; margin-left: 1px; letter-spacing: 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { .glass { background: color-mix(in srgb, var(--paper) 94%, transparent); } }
 .tabbar { position: absolute; z-index: 1200; left: 50%; bottom: calc(10px + var(--safe-b)); transform: translateX(-50%); width: min(360px, calc(100% - 44px)); height: var(--bar-h);
   display: grid; grid-template-columns: repeat(3, 1fr); padding: 5px; border-radius: 999px; --i: 0; }
+/* Phones: the tab bar is tinted with the cards' colour, still frosted at the edges. */
+@media (max-width: 899px) {
+  .tabbar.glass { background: color-mix(in srgb, var(--ground) 88%, transparent); border-color: color-mix(in srgb, var(--line) 70%, transparent); }
+  .tabbar .seg-thumb { background: color-mix(in srgb, var(--card) 85%, transparent); }
+}
 .tabbar { touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .tabbar button { touch-action: manipulation; position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; border-radius: 999px; color: var(--ink-2); font-size: 11.5px; font-weight: 650; letter-spacing: .01em; transition: color .2s, transform .2s var(--ease); }
 .tabbar button .ic { width: 23px; height: 23px; stroke-width: 1.85; }
