@@ -159,7 +159,8 @@ async function startApp() {
   await loadFlights(true);
   const id = new URLSearchParams(location.search).get('flight'); if (id && FLIGHTS.some(f => f.id === id)) openDetail(id, { replace: true });
   startSocial();
-  setInterval(tick, 30000); document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && tick(true));
+  setInterval(tick, 30000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') resumed(); else HIDDEN_AT = HIDDEN_AT || Date.now(); });
   tick(true);
 }
 async function loadFlights(fit) {
@@ -582,6 +583,13 @@ function leaveGlobe() {
   GLOBE = false; $('#app').classList.remove('globe'); $('#panel').removeAttribute('aria-hidden'); $('#panel').inert = false;
   return true;
 }
+/* After the next paint, or after a short timer if no frame comes: iOS web views can stop delivering animation frames
+   after the app has been in the background, and work that waits only for a frame would never run (tabs that don't
+   switch, cards that don't change). */
+function afterPaint(fn, delay = 0) {
+  let done = false; const go = () => { if (!done) { done = true; fn(); } };
+  requestAnimationFrame(() => setTimeout(go, delay)); setTimeout(go, delay + 150);
+}
 setTab.job = 0;
 function setTab(t) {
   const fromGlobe = leaveGlobe();
@@ -595,12 +603,12 @@ function setTab(t) {
   TAB = t; LS.set('fv:tab', t); DETAIL = null; syncSeg(); $('#panel').classList.toggle('detail', false);
   if (history.state?.flight) history.replaceState(null, '', BASE + location.search.replace(/[?&]flight=[^&]*/, '').replace(/^&/, '?'));
   const job = ++setTab.job;
-  requestAnimationFrame(() => setTimeout(() => {
+  afterPaint(() => {
     if (job !== setTab.job) return;
     $('#panelBody').scrollTop = 0; detent = 'card';
     render(); fitView();
     if (t === 'passport' && desktop()) openPassport();
-  }, 0));
+  });
 }
 function onPanelClick(e) {
   const o = e.target.closest('[data-open]'); if (o) return openDetail(o.dataset.open);
@@ -674,7 +682,7 @@ let REST_FILL = null;
 function deferRest(fill) {
   REST_FILL = fill;
   if (detent === 'full') return flushRest();
-  requestAnimationFrame(() => setTimeout(() => { if (REST_FILL === fill) flushRest(); }, 80));
+  afterPaint(() => { if (REST_FILL === fill) flushRest(); }, 80);
 }
 function flushRest() { const f = REST_FILL; REST_FILL = null; if (f && $('#panelBody .rest')) f($('#panelBody .rest')); }
 function renderTab() {
@@ -853,8 +861,20 @@ function exportICS(f) {
 }
 
 /* ================= live status ================= */
+/* Coming back to the app. The iPhone app calls fvResume/fvPause from its own app state, because iOS can leave the page
+   reporting "hidden" after a long absence; then live status still refreshes, and after a long absence the map is built
+   afresh (its drawing surface may not survive the background). */
+let HIDDEN_AT = 0, APP_ACTIVE = true;
+window.fvPause = () => { APP_ACTIVE = false; HIDDEN_AT = HIDDEN_AT || Date.now(); };
+window.fvResume = () => { APP_ACTIVE = true; resumed(); };
+function resumed() {
+  const away = HIDDEN_AT ? Date.now() - HIDDEN_AT : 0; HIDDEN_AT = 0;
+  tick(true);
+  if (away > 10 * 60000 && (map || MK)) switchMap();
+  else if (map) { try { map.resize(); map.triggerRepaint(); } catch {} }
+}
 async function tick(force) {
-  if (document.visibilityState !== 'visible') return;
+  if (document.visibilityState !== 'visible' && !(NATIVE && APP_ACTIVE)) return;
   $$('[data-cd]').forEach(el => { const f = flightById(el.dataset.cd); if (f) el.textContent = el.hasAttribute('data-short') ? shortCd(countdown(f).main) : countdown(f).main; });
   if (SHARED) return liveShared();
   sendLive(); // refreshed flights reach the widgets and Live Activities within a tick

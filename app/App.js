@@ -24,7 +24,7 @@ const BASE_URL = 'https://flightview.rohandighe1.workers.dev/';
 const TRIPBOOK = 'https://tripbook.rohandighe1.workers.dev';
 const AUTH_RETURN = 'flightview://auth';
 const LOCK_AFTER_MS = 5 * 60 * 1000; // with the lock on, ask for Face ID again after five minutes in the background
-const PING_TIMEOUT_MS = 2000; // a live page answers a ping at once; no answer means its web process is gone
+const PING_TIMEOUT_MS = 3000; // a live page answers within a frame; no answer means its web process is gone or its frames have stopped
 const LOCK_FILE = FS.documentDirectory + 'face-id-lock';
 const SEEN_FILE = FS.documentDirectory + 'flight-status.json';
 
@@ -143,7 +143,9 @@ export default function App() {
     if (!pageReady.current || ping.current) return;
     const id = String(Date.now());
     ping.current = { id, timer: setTimeout(() => { ping.current = null; if (AppState.currentState === 'active') remount(); }, PING_TIMEOUT_MS) };
-    web.current?.injectJavaScript(`window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'nativePong', id: ${JSON.stringify(id)}, alive: !!(document.body && document.body.childElementCount) })); true;`);
+    // Answered from an animation frame: a page whose frames have stopped (its map frozen, its tabs not switching) can't
+    // answer, and is reloaded like a dead one.
+    web.current?.injectJavaScript(`requestAnimationFrame(function () { window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'nativePong', id: ${JSON.stringify(id)}, alive: !!(document.body && document.body.childElementCount) })); }); true;`);
   }, [remount]);
 
   // One Face ID prompt at a time. The prompt itself sends the app to "inactive" and back to "active", so the
@@ -171,7 +173,8 @@ export default function App() {
     const sub = AppState.addEventListener('change', s => {
       if (s === 'background' && !authing.current) bgAt.current = Date.now();
       if (s === 'background' && ping.current) { clearTimeout(ping.current.timer); ping.current = null; }
-      if (s === 'active') checkAlive();
+      if (s === 'background') web.current?.injectJavaScript('window.fvPause && window.fvPause(); true;');
+      if (s === 'active') { checkAlive(); web.current?.injectJavaScript('window.fvResume && window.fvResume(); true;'); }
       if (s !== 'active' || authing.current) return;
       const away = bgAt.current ? Date.now() - bgAt.current : 0; bgAt.current = 0;
       if (lockRef.current && away > LOCK_AFTER_MS) { setLocked(true); unlock(); }
