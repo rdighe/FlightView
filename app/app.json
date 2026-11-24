@@ -11,6 +11,7 @@
     "scheme": "flightview",
     "ios": {
       "supportsTablet": true,
+      "icon": "./assets/flightview.icon",
       "bundleIdentifier": "com.rohanatstanford.flightview",
       "appleTeamId": "38WJJ8J662",
       "infoPlist": {
