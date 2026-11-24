@@ -869,6 +869,10 @@ window.fvPause = () => { APP_ACTIVE = false; HIDDEN_AT = HIDDEN_AT || Date.now()
 window.fvResume = () => { APP_ACTIVE = true; resumed(); };
 function resumed() {
   const away = HIDDEN_AT ? Date.now() - HIDDEN_AT : 0; HIDDEN_AT = 0;
+  // Saved to the Home Screen from Safari, the page has no app around it to reload it after a long absence (the iPhone
+  // app does that itself): start afresh, as tapping the logo would.
+  const standalone = !NATIVE && (navigator.standalone || matchMedia('(display-mode: standalone)').matches);
+  if (standalone && away > 10 * 60000) return location.reload();
   tick(true);
   if (away > 10 * 60000 && (map || MK)) switchMap();
   else if (map) { try { map.resize(); map.triggerRepaint(); } catch {} }

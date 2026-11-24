@@ -24,6 +24,9 @@ const BASE_URL = 'https://flightview.rohandighe1.workers.dev/';
 const TRIPBOOK = 'https://tripbook.rohandighe1.workers.dev';
 const AUTH_RETURN = 'flightview://auth';
 const LOCK_AFTER_MS = 5 * 60 * 1000; // with the lock on, ask for Face ID again after five minutes in the background
+// Back after this long in the background, the page is loaded afresh (what tapping the FlightView logo does): after a
+// while away, iOS can leave the web view with a map that no longer responds and cards that no longer change.
+const RELOAD_AFTER_MS = 3 * 60 * 1000;
 const PING_TIMEOUT_MS = 3000; // a live page answers within a frame; no answer means its web process is gone or its frames have stopped
 const LOCK_FILE = FS.documentDirectory + 'face-id-lock';
 const SEEN_FILE = FS.documentDirectory + 'flight-status.json';
@@ -178,6 +181,7 @@ export default function App() {
       if (s !== 'active' || authing.current) return;
       const away = bgAt.current ? Date.now() - bgAt.current : 0; bgAt.current = 0;
       if (lockRef.current && away > LOCK_AFTER_MS) { setLocked(true); unlock(); }
+      if (away > RELOAD_AFTER_MS) { remount(); return; } // a fresh page; it reopens from its cache in a moment
       // Back in the app: let the page refresh live status straight away.
       web.current?.injectJavaScript('document.dispatchEvent(new Event("visibilitychange")); true;');
     });
@@ -200,7 +204,7 @@ export default function App() {
       FlightLive.addListener('onStartToken', e => { pendingTokens.current.push({ startToken: e.token }); flushTokens(); }),
     ] : [];
     return () => { sub.remove(); linkSub.remove(); tapSub.remove(); liveSubs.forEach(s => s.remove()); };
-  }, [unlock, checkAlive]);
+  }, [unlock, checkAlive, remount]);
 
   const pendingTokens = useRef([]), liveReady = useRef(false);
   const flushTokens = useCallback(() => {
