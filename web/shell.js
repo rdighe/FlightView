@@ -23,10 +23,11 @@ const API = NATIVE || location.origin === FV_SERVER ? '' : LOCAL ? (LS.get('fv:d
 function postNative(msg) { if (NATIVE) window.ReactNativeWebView.postMessage(JSON.stringify(msg)); }
 
 /* ---------- preferences (this device) ---------- */
+let SYS_CLOCK = null; // the device's 12/24-hour default, looked up once
 const PREF = {
   get theme() { return LS.get('fv:theme') || 'light'; },
   get units() { return LS.get('fv:units') || (/^en-(US|LR|MM)$/.test(navigator.language) ? 'mi' : 'km'); },
-  get clock() { return LS.get('fv:clock') || (new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hour12 ? '12' : '24'); },
+  get clock() { return LS.get('fv:clock') || (SYS_CLOCK ??= new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hour12 ? '12' : '24'); },
 };
 function applyTheme(pref = PREF.theme) {
   const dark = pref === 'dark' || (pref === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);

@@ -31,11 +31,19 @@ const T = s => (s ? Date.parse(s) : NaN);
 const fin = (...v) => v.find(x => isFinite(x));
 const MIN = 6e4, HOUR = 36e5, DAY = 864e5;
 const now = () => Date.now();
+/* Building an Intl.DateTimeFormat is slow (much slower than using one), and the list, map and analytics format
+   thousands of dates, so formatters are made once per locale and options and kept. Offsets are memoised too. */
+const DTF = new Map();
+const dtf = (loc, o) => { const k = loc + JSON.stringify(o); let f = DTF.get(k); if (!f) { f = new Intl.DateTimeFormat(loc, o); DTF.set(k, f); } return f; };
+const TZO = new Map();
 function tzOffset(ts, tz) {
+  const k = tz + '|' + Math.floor(ts / 1000); let v = TZO.get(k); if (v !== undefined) return v;
   try {
-    const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(ts).map(x => [x.type, x.value]));
-    return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute, +p.second) - Math.floor(ts / 1000) * 1000;
-  } catch { return 0; }
+    const p = Object.fromEntries(dtf('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(ts).map(x => [x.type, x.value]));
+    v = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute, +p.second) - Math.floor(ts / 1000) * 1000;
+  } catch { v = 0; }
+  if (TZO.size > 20000) TZO.clear();
+  TZO.set(k, v); return v;
 }
 /* Local wall time at an airport ("2026-12-03", "19:40") to a UTC timestamp. */
 function zoned(date, time, tz) {
@@ -49,10 +57,10 @@ const localParts = (ms, tz) => { const d = new Date(ms + tzOffset(ms, tz || 'UTC
 function fmtTime(ms, tz) {
   if (!isFinite(ms)) return '--:--';
   const o = { timeZone: tz || undefined, hour: PREF.clock === '12' ? 'numeric' : '2-digit', minute: '2-digit', hourCycle: PREF.clock === '12' ? 'h12' : 'h23' };
-  try { return new Intl.DateTimeFormat('en-US', o).format(ms).replace(/\s?([AP])M$/, (_, a) => a.toLowerCase() + 'm'); } catch { return '--:--'; }
+  try { return dtf('en-US', o).format(ms).replace(/\s?([AP])M$/, (_, a) => a.toLowerCase() + 'm'); } catch { return '--:--'; }
 }
-const fmtDate = (ms, tz, o = { weekday: 'short', day: 'numeric', month: 'short' }) => { try { return new Intl.DateTimeFormat('en-GB', { timeZone: tz || undefined, ...o }).format(ms); } catch { return ''; } };
-const tzName = (ms, tz) => { try { return new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'short' }).formatToParts(ms).find(p => p.type === 'timeZoneName')?.value || ''; } catch { return ''; } };
+const fmtDate = (ms, tz, o = { weekday: 'short', day: 'numeric', month: 'short' }) => { try { return dtf('en-GB', { timeZone: tz || undefined, ...o }).format(ms); } catch { return ''; } };
+const tzName = (ms, tz) => { try { return dtf('en-US', { timeZone: tz, timeZoneName: 'short' }).formatToParts(ms).find(p => p.type === 'timeZoneName')?.value || ''; } catch { return ''; } };
 const otherTz = (ms, tz) => tz && tz !== DEVICE_TZ && tzOffset(ms, tz) !== tzOffset(ms, DEVICE_TZ);
 function dur(min, short) {
   if (!isFinite(min)) return '';
@@ -349,9 +357,11 @@ const panelHeights = () => {
   return { card: Math.min(full, DETAIL ? Math.min(196, full * .4) : CARD_H || full * .45), half: Math.round(Math.min(full, innerHeight * .5)), full };
 };
 const detents = () => (DETAIL ? (desktop() ? ['full'] : ['card', 'half', 'full']) : HAS_MORE ? ['card', 'full'] : ['card']);
-const panelShown = () => (desktop() ? 0 : innerHeight - $('#panel').getBoundingClientRect().top);
+// The height the card is settling at (mid-animation, its box is still the old height).
+const panelShown = () => (desktop() ? 0 : (parseFloat($('#panel').style.height) || $('#panel').getBoundingClientRect().height) + panelBottom());
 function setDetent(d, anim = true) {
   if (!detents().includes(d)) d = detents()[0];
+  if (d === 'full' && REST_FILL) flushRest();
   detent = d; const p = $('#panel'); p.dataset.detent = d;
   const h = panelHeights()[d];
   p.classList.toggle('anim', anim); p.style.height = h + 'px';
@@ -364,6 +374,7 @@ function setDetent(d, anim = true) {
 /* After the body is drawn: measure the compact card (everything above the "pull up" hint) and settle on a stop. */
 function fitCard(d = detent, anim = true) {
   const body = $('#panelBody'), more = body.querySelector('.more');
+  $('#panel').dataset.detent = d; // the hint is hidden while full, so measure in the stop it is going to
   HAS_MORE = !DETAIL && !!more;
   const headH = $('#panelHead').offsetHeight;
   if (!DETAIL) CARD_H = Math.ceil(headH + (more ? more.offsetTop + more.offsetHeight + 10 : body.scrollHeight + 4));
@@ -396,7 +407,7 @@ function initPanel() {
   addEventListener('pointermove', e => {
     if (!grab.on) return; const dy = e.clientY - grab.y;
     if (!grab.moved && Math.abs(dy) < 6) return;
-    if (!grab.moved) { grab.moved = true; head.setPointerCapture?.(e.pointerId); p.classList.toggle('anim', false); }
+    if (!grab.moved) { grab.moved = true; head.setPointerCapture?.(e.pointerId); p.classList.toggle('anim', false); flushRest(); }
     dragTo(grab.h - dy, dy, grab.t, e.timeStamp);
   });
   addEventListener('pointerup', () => {
@@ -415,7 +426,7 @@ function initPanel() {
       if (Math.abs(dy) < 6) return;
       const compact = !DETAIL && detent === 'card', pullDown = dy > 0 && tg.top <= 0 && body.scrollTop <= 0 && detent !== detents()[0];
       if ((!compact && !pullDown) || e.target.closest('input, select, textarea')) { tg.on = false; return; }
-      Object.assign(tg, { drag: true, y, t: e.timeStamp, h: p.getBoundingClientRect().height }); p.classList.toggle('anim', false);
+      Object.assign(tg, { drag: true, y, t: e.timeStamp, h: p.getBoundingClientRect().height }); p.classList.toggle('anim', false); flushRest();
       e.preventDefault(); return;
     }
     e.preventDefault(); dragTo(tg.h - dy, dy, tg.t, e.timeStamp);
@@ -436,6 +447,7 @@ function syncSeg() {
   $('#seg').style.setProperty('--i', TABS.indexOf(TAB));
   $('#panelTitle').textContent = TAB_NAMES[TAB] || '';
 }
+setTab.job = 0;
 function setTab(t) {
   if (t === TAB && !DETAIL) {
     // Tapping the open tab again: on desktop Analytics reopens the full dashboard; elsewhere it opens or closes the card.
@@ -445,9 +457,13 @@ function setTab(t) {
   if (passportOpen()) closePassport({ quiet: true });
   TAB = t; LS.set('fv:tab', t); DETAIL = null; syncSeg(); $('#panel').classList.toggle('detail', false);
   if (history.state?.flight) history.replaceState(null, '', BASE + location.search.replace(/[?&]flight=[^&]*/, '').replace(/^&/, '?'));
-  $('#panelBody').scrollTop = 0; detent = 'card';
-  render(); fitView();
-  if (t === 'passport' && desktop()) openPassport();
+  const job = ++setTab.job;
+  requestAnimationFrame(() => setTimeout(() => {
+    if (job !== setTab.job) return;
+    $('#panelBody').scrollTop = 0; detent = 'card';
+    render(); fitView();
+    if (t === 'passport' && desktop()) openPassport();
+  }, 0));
 }
 function onPanelClick(e) {
   const o = e.target.closest('[data-open]'); if (o) return openDetail(o.dataset.open);
@@ -515,36 +531,49 @@ function emptyState(kind) {
 const moreHint = text => { if (desktop()) text = text.replace(/^Pull up for/, 'Show');
   return `<button type="button" class="more" data-act="expand"><span class="more-chev" aria-hidden="true">${ic(desktop() ? 'chev-d' : 'chev-u', 'sm')}</span><span>${esc(text)}</span></button>`; };
 const RECENT = 3;
+/* The part of the card below the hint is out of sight until the card is pulled up, so it is built just after the
+   compact card has painted (or at once, when the card opens before that). */
+let REST_FILL = null;
+function deferRest(fill) {
+  REST_FILL = fill;
+  if (detent === 'full') return flushRest();
+  requestAnimationFrame(() => setTimeout(() => { if (REST_FILL === fill) flushRest(); }, 80));
+}
+function flushRest() { const f = REST_FILL; REST_FILL = null; if (f && $('#panelBody .rest')) f($('#panelBody .rest')); }
 function renderTab() {
   const body = $('#panelBody'); $('#panel').classList.toggle('detail', false);
-  const t = now();
+  const t = now(); REST_FILL = null;
   if (TAB === 'up') {
-    const up = FLIGHTS.filter(f => isUpcoming(f, t)), top = requestsHTML(), friends = friendsSection(t);
-    if (!up.length) { body.innerHTML = `<div class="sum">${top}${emptyState('up')}</div>${moreHint("Pull up for friends' flights")}<div class="rest">${friends}</div>`; return fitCard(); }
+    const up = FLIGHTS.filter(f => isUpcoming(f, t)), top = requestsHTML();
+    if (!up.length) { body.innerHTML = `<div class="sum">${top}${emptyState('up')}</div>${moreHint("Pull up for friends' flights")}<div class="rest"></div>`; fitCard(); return deferRest(el => { el.innerHTML = friendsSection(t); }); }
     const conn = new Map(connections().map(c => [c.a.id, c]));
-    const [next, ...rest] = up; let html = '', month = '';
-    for (const f of rest) {
-      const m = fmtDate(depT(f), f.from?.tz, { month: 'long', year: 'numeric' });
-      if (m !== month) { html += `${month ? '</div>' : ''}<h3 class="group">${esc(m)}</h3><div class="stubs">`; month = m; }
-      html += stub(f) + (conn.has(f.id) ? connStrip(conn.get(f.id)) : '');
-    }
-    if (month) html += '</div>';
-    const n = up.length, hint = rest.length ? `Pull up for all ${n} upcoming flights` : "Pull up for friends' flights";
-    body.innerHTML = `<div class="sum">${top}${heroPass(next)}${conn.has(next.id) ? connStrip(conn.get(next.id)) : ''}</div>${moreHint(hint)}
-      <div class="rest">${html}<p class="panel-foot">${n} upcoming ${n === 1 ? 'flight' : 'flights'}</p>${friends}</div>`;
+    const [next, ...rest] = up, n = up.length, hint = rest.length ? `Pull up for all ${n} upcoming flights` : "Pull up for friends' flights";
+    body.innerHTML = `<div class="sum">${top}${heroPass(next)}${conn.has(next.id) ? connStrip(conn.get(next.id)) : ''}</div>${moreHint(hint)}<div class="rest"></div>`;
+    fitCard();
+    deferRest(el => {
+      let html = '', month = '';
+      for (const f of rest) {
+        const m = fmtDate(depT(f), f.from?.tz, { month: 'long', year: 'numeric' });
+        if (m !== month) { html += `${month ? '</div>' : ''}<h3 class="group">${esc(m)}</h3><div class="stubs">`; month = m; }
+        html += stub(f) + (conn.has(f.id) ? connStrip(conn.get(f.id)) : '');
+      }
+      if (month) html += '</div>';
+      el.innerHTML = `${html}<p class="panel-foot">${n} upcoming ${n === 1 ? 'flight' : 'flights'}</p>${friendsSection(t)}`;
+    });
   } else if (TAB === 'past') {
     const past = FLIGHTS.filter(f => !isUpcoming(f, t)).reverse();
     if (!past.length) { body.innerHTML = `<div class="sum">${emptyState('past')}</div>`; return fitCard(); }
-    const recent = past.slice(0, RECENT), older = past.slice(RECENT);
-    const years = new Map(); for (const f of past) { const y = localParts(depT(f), f.from?.tz).date.slice(0, 4); if (!years.has(y)) years.set(y, { all: [], shown: [] }); years.get(y).all.push(f); }
-    for (const f of older) years.get(localParts(depT(f), f.from?.tz).date.slice(0, 4)).shown.push(f);
-    const ok = past.filter(f => !cancelled(f));
+    const recent = past.slice(0, RECENT), older = past.slice(RECENT), ok = past.filter(f => !cancelled(f));
     body.innerHTML = `<div class="sum"><h3 class="group"><span>Recent flights</span><small>${ok.length} flown · ${fmtDist(ok.reduce((s, f) => s + distOf(f), 0)) || '0 ' + unit()}</small></h3><div class="stubs">${recent.map(f => stub(f, true)).join('')}</div></div>
-      ${older.length ? moreHint(`Pull up for all ${past.length} past flights`) : ''}
-      <div class="rest">${[...years].filter(([, v]) => v.shown.length).map(([y, v]) => { const fl = v.all.filter(f => !cancelled(f)), km = fl.reduce((s, f) => s + distOf(f), 0);
-        return `<section class="year"><h3 class="group"><span>${y}</span><small>${fl.length} ${fl.length === 1 ? 'flight' : 'flights'} · ${fmtDist(km) || '0 ' + unit()}</small></h3><div class="stubs">${v.shown.map(f => stub(f, true)).join('')}</div></section>`; }).join('')}</div>`;
-  } else renderAnalyticsCard(body);
-  fitCard();
+      ${older.length ? moreHint(`Pull up for all ${past.length} past flights`) : ''}<div class="rest"></div>`;
+    fitCard();
+    if (older.length) deferRest(el => {
+      const years = new Map(); for (const f of past) { const y = localParts(depT(f), f.from?.tz).date.slice(0, 4); if (!years.has(y)) years.set(y, { all: [], shown: [] }); years.get(y).all.push(f); }
+      for (const f of older) years.get(localParts(depT(f), f.from?.tz).date.slice(0, 4)).shown.push(f);
+      el.innerHTML = [...years].filter(([, v]) => v.shown.length).map(([y, v]) => { const fl = v.all.filter(f => !cancelled(f)), km = fl.reduce((s, f) => s + distOf(f), 0);
+        return `<section class="year"><h3 class="group"><span>${y}</span><small>${fl.length} ${fl.length === 1 ? 'flight' : 'flights'} · ${fmtDist(km) || '0 ' + unit()}</small></h3><div class="stubs">${v.shown.map(f => stub(f, true)).join('')}</div></section>`; }).join('');
+    });
+  } else { renderAnalyticsCard(body); fitCard(); }
 }
 
 /* ================= flight detail ================= */
@@ -1308,7 +1337,7 @@ function analyticsParts(year) {
   const toolbar = `<div class="an-toolbar"><nav class="years" aria-label="Analytics year">${['', ...ys].map(y => `<button class="year-chip" data-year="${y}" aria-pressed="${y === year}">${y || 'All time'}</button>`).join('')}</nav><div class="an-metrics" role="group" aria-label="Chart measure">${['count', 'km', 'minutes'].map(m => `<button data-an-metric="${m}" aria-pressed="${AN.metric === m}">${analyticsMetric(m)}</button>`).join('')}</div></div>`;
   if (!s.count) return { rows, s, toolbar, hero: '', rest: '', empty: `<div class="empty an-empty"><span class="mono-cap">Your flying history</span><h2>Every flight adds perspective.</h2><p>${year ? `No completed flights in ${esc(year)}.` : 'Add a past flight or import your history to discover your travel patterns, favourite routes and arrival reliability.'}</p><button class="btn black" data-pp="add">${ic('plus')}Add a past flight</button></div>` };
   const hero = `<section class="an-hero"><div><span class="mono-cap">FlightView / ${esc(year || 'Your flying history')}</span><h2>You've flown ${fmtNum(s.routes)} ${s.routes === 1 ? 'route' : 'routes'} across ${s.countries} ${s.countries === 1 ? 'country' : 'countries'}.</h2></div><div class="an-hero-orbit" aria-hidden="true"><span>↗</span><small>${(s.km / AROUND_KM).toFixed(1)}× AROUND EARTH</small></div><div class="an-hero-stats">${analyticsStat(fmtNum(s.count), 'Flights flown')}${analyticsStat(fmtDist(s.km) || '—', 'Distance')}${analyticsStat(s.timed ? dur(s.minutes, true) : '—', 'Flight time', `${s.actualTimed} actual`)}${analyticsStat(String(s.airports), 'Airports', `${s.countries} countries · ${s.routes} routes`)}</div></section>`;
-  const rest = `<div class="an-insights"><div><small>Your familiar skies</small><b>${pct(s.repeatShare)}</b><span>${returning} repeat journeys beyond the first on each route</span></div><div><small>Your typical flight</small><b>${s.avgMinutes == null ? '—' : dur(s.avgMinutes, true)}</b><span>${s.avgKm == null ? 'Distance not recorded' : fmtDist(s.avgKm) + ' average distance'}</span></div><div><small>Your most-flown connection</small><b>${esc(topRoute.key.split('~').join(' ⇄ '))}</b><span>${topRoute.count} flights · ${pct(topRoute.count / s.count * 100)} of this period</span></div></div>
+  const rest = () => `<div class="an-insights"><div><small>Your familiar skies</small><b>${pct(s.repeatShare)}</b><span>${returning} repeat journeys beyond the first on each route</span></div><div><small>Your typical flight</small><b>${s.avgMinutes == null ? '—' : dur(s.avgMinutes, true)}</b><span>${s.avgKm == null ? 'Distance not recorded' : fmtDist(s.avgKm) + ' average distance'}</span></div><div><small>Your most-flown connection</small><b>${esc(topRoute.key.split('~').join(' ⇄ '))}</b><span>${topRoute.count} flights · ${pct(topRoute.count / s.count * 100)} of this period</span></div></div>
     <div class="an-grid">${analyticsActivity(rows, year)}${analyticsBreakdown(rows)}${analyticsPatterns(rows, s)}${analyticsReliability(rows, s)}</div>
     <section class="an-card an-explorer"><div class="an-section-head"><div><h2>Route details</h2><p class="an-caption">Choose a route to compare directions and revisit each flight.</p></div><label class="an-control"><span>Sort routes</span><select id="anRouteSort">${['count', 'km', 'minutes'].map(m => `<option value="${m}" ${AN.routeSort === m ? 'selected' : ''}>${analyticsMetric(m)}</option>`).join('')}</select></label></div><div class="an-route-layout"><div class="an-route-browser"><label class="an-control"><span>Find a route</span><input id="anRouteSearch" type="search" placeholder="Airport code or city" value="${esc(AN.search)}"></label><div id="anRouteList" class="an-route-list" aria-label="Routes"></div></div><div id="anRouteDetail" class="an-route-detail" aria-live="polite"></div></div></section>
     <details class="an-passport"><summary>${ic('passport')}Your passport <span>${s.countries} country stamps</span>${ic('chev-r', 'sm')}</summary><div class="an-passport-content">${identityPage(stats(year), year)}<div class="stamps-page"><div class="stamps">${[...stats(year).firsts].map(([c, v]) => stamp(c, v)).join('')}</div></div></div></details>
@@ -1330,23 +1359,23 @@ function bindAnalytics(el, year, rows, redraw, leave) {
 }
 /* The Analytics card: the headline up front. On phones the whole dashboard follows when the card is pulled up;
    on desktop the full-screen dashboard opens instead, and the card offers to open it again. */
-function renderAnalyticsCard(body, year = PP_YEAR) {
+function renderAnalyticsCard(body, year = PP_YEAR, eager = false) {
   PP_YEAR = year;
   const { rows, s, toolbar, hero, rest, empty } = analyticsParts(year);
   if (desktop()) {
     body.innerHTML = `<div class="sum an-sum">${hero || empty}${s.count ? `<button class="btn black wide" data-act="passport">${ic('chart')}Open full analytics</button>` : ''}</div>`;
     return;
   }
-  body.innerHTML = `<div class="an-inline" id="anInline">${s.count ? `<div class="sum an-sum">${hero}</div>${moreHint('Pull up for all your analytics')}
-    <div class="rest"><div class="an-inline-bar">${toolbar}<button class="btn sm" data-pp="share">${ic('share', 'sm')}Share</button></div>${rest}</div>` : `<div class="sum">${toolbar}${empty}</div>`}</div>`;
-  if (s.count) drawAnalyticsRoutes(rows);
-  bindAnalytics($('#anInline'), year, rows, y => { const top = body.scrollTop; renderAnalyticsCard(body, y); fitCard(); body.scrollTop = top; }, () => {});
+  body.innerHTML = `<div class="an-inline" id="anInline">${s.count ? `<div class="sum an-sum">${hero}</div>${moreHint('Pull up for all your analytics')}<div class="rest"></div>` : `<div class="sum">${toolbar}${empty}</div>`}</div>`;
+  const fill = el => { el.innerHTML = `<div class="an-inline-bar">${toolbar}<button class="btn sm" data-pp="share">${ic('share', 'sm')}Share</button></div>${rest()}`; drawAnalyticsRoutes(rows); };
+  bindAnalytics($('#anInline'), year, rows, y => { const top = body.scrollTop; renderAnalyticsCard(body, y, true); fitCard(); body.scrollTop = top; }, () => {});
+  if (s.count) { if (eager) fill($('#anInline .rest')); else deferRest(fill); }
 }
 function openPassport(year = PP_YEAR) {
   PP_YEAR = year; const el = $('#passport'), modal = !desktop(); el.hidden = false; document.body.classList.add('pp-open'); $('#app').inert = modal; el.setAttribute('aria-modal', modal);
   const { rows, s, toolbar, hero, rest, empty } = analyticsParts(year);
   el.innerHTML = `<div class="pp-wrap an-wrap"><header class="pp-bar"><button class="round" data-pp="close" aria-label="Close analytics">${ic('x')}</button><h1>Analytics</h1><span class="grow"></span>${s.count ? `<button class="btn sm" data-pp="share">${ic('share', 'sm')}Share</button>` : ''}</header>
-    ${toolbar}${s.count ? hero + rest : empty}</div>`;
+    ${toolbar}${s.count ? hero + rest() : empty}</div>`;
   if (s.count) drawAnalyticsRoutes(rows);
   bindAnalytics(el, year, rows, y => openPassport(y), closePassport);
   el.onkeydown = e => {
