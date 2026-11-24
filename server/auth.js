@@ -1,5 +1,6 @@
 // FlightView has no accounts of its own: it trusts TripBook's sessions. The caller's bearer token is checked by asking
-// TripBook's GET /api/me over the TRIPBOOK service binding, which answers {user: {id, email, name}} or 401.
+// TripBook's GET /api/me over the TRIPBOOK service binding, which answers {user: {id, email, name, status}} or 401.
+// status is TripBook's waitlist: only 'active' accounts may use FlightView (api.js answers 403 {waitlist} otherwise).
 // Good answers are kept in memory for 5 minutes per token (keyed by a SHA-256 of the token, never the token itself).
 //
 // Local testing: with ALLOW_DEV_AUTH="true" (only ever set for `wrangler dev`), "Authorization: Dev <name>" signs in as a
@@ -27,9 +28,10 @@ export async function authenticate(req, env) {
   if (hit && hit.until > Date.now()) return hit.user && { ...hit.user, token: value };
   const r = await tripbook(env, '/api/me', value);
   let user = null;
-  if (r.ok) { const u = (await r.json().catch(() => ({}))).user; if (u && Number.isInteger(u.id)) user = { id: u.id, email: String(u.email || ''), name: String(u.name || '') }; }
+  if (r.ok) { const u = (await r.json().catch(() => ({}))).user; if (u && Number.isInteger(u.id)) user = { id: u.id, email: String(u.email || ''), name: String(u.name || ''), status: u.status || 'active' }; }
   else if (r.status !== 401 && r.status !== 403) throw new Error(`TripBook /api/me: HTTP ${r.status}`);
   if (seen.size > 2000) seen.clear();
-  seen.set(key, { user, until: Date.now() + (user ? TTL : BAD_TTL) });
+  // Someone on the waitlist is checked again soon, so an approval reaches FlightView within half a minute.
+  seen.set(key, { user, until: Date.now() + (user?.status === 'active' ? TTL : BAD_TTL) });
   return user && { ...user, token: value };
 }

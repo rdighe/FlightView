@@ -204,6 +204,8 @@ export async function handleApi(req, env, url) {
   try { me = await authenticate(req, env); }
   catch (e) { console.error(e); return err(503, 'Sign-in is unavailable right now; try again in a moment'); }
   if (!me) return err(401, 'Please sign in');
+  // TripBook's waitlist: an account that isn't approved yet (or was declined) can't use FlightView.
+  if (me.status && me.status !== 'active') return json({ error: me.status === 'denied' ? "This account doesn't have access" : "You're on the waitlist", waitlist: true, status: me.status }, 403);
   const body = async () => { try { return await req.json(); } catch { return {}; } };
   if (path[0] === 'mapkit-token' && M === 'GET') return mapkitConfigured(env) ? json(await mapkitToken(env)) : err(404, 'Apple Maps is not set up on this server');
   try { await rememberUser(env, me); } catch (e) { console.error('fv_users', e.message); } // email -> account, for friends and the inbox

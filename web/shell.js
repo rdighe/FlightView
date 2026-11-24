@@ -46,7 +46,7 @@ function applyTheme(pref = PREF.theme) {
 }
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => PREF.theme === 'system' && applyTheme('system'));
 const isDark = () => document.documentElement.dataset.theme === 'dark';
-function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2600); }
+function toast(m) { if (showWaitlist.on) return; const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2600); }
 
 /* ---------- people ---------- */
 const initials = n => String(n || '?').split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map(x => x[0].toUpperCase()).join('');
@@ -100,8 +100,28 @@ async function apiFetch(path, opt = {}) {
   catch { throw new Error(navigator.onLine ? "Couldn't reach FlightView. Try again in a moment." : "You're offline. Showing what's saved on this device."); }
   if (r.status === 401 && session() && !opt.noSignOut) { signOut(); throw new Error('Please sign in again'); }
   const body = await r.json().catch(() => ({}));
+  if (r.status === 403 && body.waitlist) showWaitlist(body.status);
   if (!r.ok) { const e = new Error(body.error || "Couldn't reach FlightView. Try again in a moment."); e.status = r.status; throw e; }
   return body;
+}
+/* TripBook's waitlist (accounts are TripBook's): until an admin approves the account, this is all FlightView shows. */
+function showWaitlist(status) {
+  if (showWaitlist.on) return; showWaitlist.on = true;
+  const app = document.getElementById('app'); if (app) app.hidden = true;
+  const el = document.getElementById('signin'); el.hidden = false;
+  const me = session() || {}, denied = status === 'denied';
+  el.innerHTML = `<main class="signin-card waitlist">
+      <h1>${denied ? 'No access yet' : 'You’re on the waitlist'}</h1>
+      <p>${denied ? 'This account hasn’t been given access to FlightView and TripBook.' : 'Thanks for signing up. FlightView and TripBook are invite-only for now: you’ll get in as soon as your account is approved.'}</p>
+      <p class="faint">Signed in as ${esc(me.email || me.name || 'you')}</p>
+      <button class="btn black wide" data-wl="check">Check again</button>
+      <button class="btn wide" data-wl="out">Sign out</button></main>`;
+  el.onclick = e => { const a = e.target.closest('[data-wl]')?.dataset.wl; if (a === 'check') location.reload(); if (a === 'out') signOut(); };
+  document.addEventListener('visibilitychange', async () => {
+    if (document.visibilityState !== 'visible') return;
+    // Approved while away: let them in when they come back.
+    try { const r = await fetch(API + '/api/flights', { headers: { Authorization: authHeader() } }); if (r.ok) location.reload(); } catch {}
+  });
 }
 function signOut() {
   // This phone stops getting push alerts for this account (best effort: the page is about to go).

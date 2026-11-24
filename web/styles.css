@@ -984,3 +984,9 @@ body.pp-open #app { visibility: hidden; }
 .an-carriers > div > span:not(:first-child) { text-align: right; }
 .an-carriers b { font-weight: 550; overflow-wrap: anywhere; }
 .an-carriers small { display: block; color: var(--ink-3); font-size: 9px; }
+
+/* TripBook's waitlist (shell.js showWaitlist) */
+.waitlist { max-width: 420px; margin: 0 auto; padding: calc(80px + var(--safe-t)) 24px 40px; display: grid; gap: 12px; text-align: center; }
+.waitlist h1 { margin: 0 0 4px; font: 700 30px/1.1 var(--display); letter-spacing: -.02em; }
+.waitlist p { margin: 0; color: var(--ink-2); line-height: 1.5; }
+.waitlist .btn:first-of-type { margin-top: 14px; }
