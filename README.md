@@ -16,11 +16,11 @@ same TripBook account signs you in to both. It runs as an iPhone app and as a we
 | `web/` | The app UI: `index.html`, `styles.css`, `shell.js` (session, API, appearance, sheets, sign-in), `app.js` (map, flight panel, detail, add/import, passport, settings, shared flights), a service worker, manifest and icons. |
 | `server/` | One Cloudflare Worker: the flights API (D1), lookup and live position, the website (Workers KV) and share links. See `server/README.md`. |
 | `app/` | The Expo iOS app: a native shell around the bundled web app. It adds Google and Apple sign-in (through TripBook's server), an optional Face ID lock, flight notifications (local reminders, and push alerts from the server once `eas init` has set the EAS project id) and the share sheet. |
-| `tools/build.mjs` | Inlines Leaflet, the fonts, the CSS and JS into `dist/index.html` (website) and `app/web/bundle.js` (iOS app). |
+| `tools/build.mjs` | Inlines MapLibre GL, the fonts, the CSS and JS into `dist/index.html` (website) and `app/web/bundle.js` (iOS app). |
 | `tools/deploy-web.mjs` | Uploads `dist/` to the Worker's `SITE` KV namespace (`--local` for `wrangler dev`). |
 | `tools/export-web.mjs` | Copies `dist/` into another site's folder (foodscape.blog). |
 | `tools/build-data.mjs` | Downloads airports and airlines into `server/data/`. |
-| `tools/vendor/` | Leaflet 1.9 (BSD-2) and the fonts: Bricolage Grotesque, Figtree and Space Mono (SIL Open Font License, texts in `tools/vendor/fonts/OFL-*.txt`). |
+| `tools/vendor/` | MapLibre GL JS 5.24 (BSD-3, `maplibre-gl.LICENSE.txt`) and the fonts: Bricolage Grotesque, Figtree and Space Mono (SIL Open Font License, texts in `tools/vendor/fonts/OFL-*.txt`). |
 
 **foodscape.blog stays in sync automatically.** The foodscape.blog repo has a workflow (`.github/workflows/sync-flightview.yml`) that, every 15 minutes, downloads the files live on the Worker, commits them to `public/travel/flightview/` and deploys Firebase Hosting. So `npm run deploy:web` is the only step; foodscape.blog follows within about 15 minutes (run the workflow by hand for an immediate update). It needs a `FIREBASE_SERVICE_ACCOUNT` repository secret.
 
@@ -44,9 +44,14 @@ TripBook's server must list the FlightView pieces (already set in TripBook's `se
 **Preferences on this device:** `fv:theme` (light, dark or system), `fv:units` (km or mi), `fv:clock` (24 or 12), the
 last tab, and the flight list cache `fv:c:flights` (the app shows it first and refreshes in the background).
 
-**Map.** OpenStreetMap's standard tiles, as in TripBook (the site's origin is sent as the referrer; tiles are cached on
-the device as you look at them, never bulk-downloaded), quietened with a CSS filter. The no-label CARTO basemap first
-planned now needs an API key, so it is not used.
+**Map.** A satellite globe in MapLibre GL (globe projection with an atmosphere), all free and keyless: imagery is
+EOX's [Sentinel-2 cloudless 2024](https://s2maps.eu) mosaic (CC BY-NC-SA 4.0, so non-commercial use only; to 10 m
+detail, which suits the map's zoom range), with faint country borders and names (cities from zoom 5) from
+[OpenFreeMap](https://openfreemap.org)'s OpenStreetMap vector tiles. Flights are GeoJSON line layers (solid, dotted for
+upcoming, dashed for friends), airports a circle layer, planes and airport codes HTML markers. Everything the map
+fetches goes through a `fvc://` protocol into Cache Storage (`fv-tiles`), so places already seen draw offline; nothing
+is bulk-downloaded. To swap the imagery (say, for Esri World Imagery or MapTiler Satellite with a key), change
+`IMAGERY` and `TILE_CREDIT` in `web/app.js`.
 
 **Getting flights in.** Besides a number and date, the Add sheet takes a pasted confirmation (or a boarding-pass barcode's
 text), an Apple Wallet boarding pass (`.pkpass`, unzipped in the browser), a CSV, or TripBook trips; and confirmations
@@ -115,7 +120,8 @@ subject to Apple's processing and release workflow.
 
 ## Data and credits
 
-- Map data and tiles © OpenStreetMap contributors (ODbL).
+- Satellite imagery: Sentinel-2 cloudless 2024 by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2024), CC BY-NC-SA 4.0.
+- Map data © OpenStreetMap contributors (ODbL); vector tiles by OpenFreeMap, schema by OpenMapTiles. Map renderer: MapLibre GL JS (BSD-3).
 - Airports: [mwgg/Airports](https://github.com/mwgg/Airports) (MIT). Airlines: [OpenFlights](https://openflights.org/data.html) (ODbL 1.0).
 - Routes: [adsbdb](https://www.adsbdb.com/). Live positions: [adsb.lol](https://adsb.lol/) (ODbL). Optional live status: AeroDataBox.
 - Weather: [Open-Meteo](https://open-meteo.com/) (CC BY 4.0).

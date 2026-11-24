@@ -25,7 +25,7 @@ Flighty Pro's features (map-first, live status, passport-style stats) without it
 - Sign-in is TripBook's: Google on the web (through the TripBook server) and Google or Apple in the iOS app. The session lives in `localStorage['tb:session']`, shared with TripBook on the same origin.
 - Flight lookup by number and date. Without a paid flight-data key the route comes from adsbdb and the user enters the departure time; with an AeroDataBox key the server fills times, terminals, gates, belt and aircraft and refreshes them.
 - Live position from adsb.lol for flights in the air.
-- Map tiles from CARTO (no labels) over OpenStreetMap data, credited.
+- The map is a satellite globe (MapLibre GL): Sentinel-2 cloudless imagery from EOX (non-commercial licence) with OpenStreetMap borders and names from OpenFreeMap, all free and keyless, credited.
 - On the phone: optional Face ID lock (off by default), local notifications (24 h, 3 h, boarding, gate changes and delays), the share sheet and calendar files.
 
 ## Capabilities and Constraints

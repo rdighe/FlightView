@@ -1,5 +1,5 @@
 // Build FlightView:
-//   dist/                 the website: index.html with Leaflet, the fonts, styles.css, shell.js and app.js inlined, plus the
+//   dist/                 the website: index.html with MapLibre GL, the fonts, styles.css, shell.js and app.js inlined, plus the
 //                         service worker, manifest and icons.
 //   app/web/bundle.js     the same index.html as a string, loaded by the iOS app's WebView.
 // Flights are not part of the build: they live on the server (server/) and load after sign-in.
@@ -19,13 +19,14 @@ const fonts = () => [
   face('Space Mono', 'space-mono-latin-700-normal.woff2', '700'),
 ].join('\n') + '\n';
 const html = readFileSync(join(WEB, 'index.html'), 'utf8')
-  .replace('/*LEAFLET_CSS*/', () => readFileSync(join(ROOT, 'tools/vendor/leaflet.min.css'), 'utf8'))
-  .replace('/*LEAFLET_JS*/', () => readFileSync(join(ROOT, 'tools/vendor/leaflet.min.js'), 'utf8'))
+  .replace('/*MAPLIBRE_CSS*/', () => readFileSync(join(ROOT, 'tools/vendor/maplibre-gl.min.css'), 'utf8'))
+  // The UMD build carries its worker as a blob URL, so the map works from this one inlined file.
+  .replace('/*MAPLIBRE_JS*/', () => readFileSync(join(ROOT, 'tools/vendor/maplibre-gl.min.js'), 'utf8').replace(/\n\/\/# sourceMappingURL=\S+\s*$/, '\n'))
   .replace('/*STYLES*/', () => fonts() + readFileSync(join(WEB, 'styles.css'), 'utf8'))
   .replace('/*SHELL_JS*/', () => readFileSync(join(WEB, 'shell.js'), 'utf8'))
   .replace('/*ANALYTICS_JS*/', () => readFileSync(join(WEB, 'analytics.js'), 'utf8'))
   .replace('/*APP_JS*/', () => readFileSync(join(WEB, 'app.js'), 'utf8'));
-for (const m of ['/*LEAFLET_CSS*/', '/*LEAFLET_JS*/', '/*STYLES*/', '/*SHELL_JS*/', '/*ANALYTICS_JS*/', '/*APP_JS*/']) if (html.includes(m)) throw new Error('placeholder left: ' + m);
+for (const m of ['/*MAPLIBRE_CSS*/', '/*MAPLIBRE_JS*/', '/*STYLES*/', '/*SHELL_JS*/', '/*ANALYTICS_JS*/', '/*APP_JS*/']) if (html.includes(m)) throw new Error('placeholder left: ' + m);
 
 rmSync(DIST, { recursive: true, force: true }); mkdirSync(DIST, { recursive: true });
 writeFileSync(join(DIST, 'index.html'), html);
