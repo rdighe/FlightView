@@ -95,7 +95,8 @@ notes, and can turn on alerts per friend. TripBook tripmates are suggested. Eith
 **Publish website changes** (needs `wrangler` and a Cloudflare API token)
 ```sh
 npm run deploy:web            # build + upload dist/ to the FlightView Worker
-npm run export:foodscape      # build + copy into ../foodscape.blog/public/travel/flightview, then deploy foodscape.blog
+npm run deploy:foodscape      # update foodscape.blog now instead of waiting for its 15-minute sync: build, copy into
+                              # ~/Documents/GitHub/foodscape.blog (or FOODSCAPE_DIR), commit, push and deploy Firebase Hosting
 ```
 
 **Test locally** against `wrangler dev` with dev sign-in:
