@@ -104,6 +104,9 @@ sup { font-size: .5em; vertical-align: super; margin-left: 1px; letter-spacing: 
 .app-switch { display: inline-grid; place-items: center; height: 44px; padding: 0 2px; border-radius: 10px; flex: none; }
 .app-switch .app-logo { display: block; height: 32px; width: auto; }
 .app-switch:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+/* "Go to TripBook": the same pill as TripBook's "Go to FlightView" (dark, coral monospace caps, an arrow). */
+.app-switch.go-pill { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 8px; background: #1B1A17; color: #D9472F; font: 800 11px/1 Menlo, ui-monospace, SFMono-Regular, monospace; letter-spacing: 2.2px; text-decoration: none; white-space: nowrap; }
+.app-switch.go-pill svg { flex: none; }
 
 .brand { text-decoration: none; display: inline-flex; }
 .brand-pass { --cut: 38px; display: inline-flex; align-items: center; height: 40px; border-radius: 9px; background: var(--pass); color: var(--pass-accent); box-shadow: 0 4px 14px rgba(27, 26, 23, .18);
