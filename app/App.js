@@ -196,8 +196,8 @@ export default function App() {
     // Tapping a push alert opens its flight.
     const openFlight = r => {
       const data = r?.notification?.request?.content?.data || {};
-      // A waitlist alert (server/adminalerts.js): open TripBook on Members.
-      if (data.kind === 'waitlist') return Linking.openURL('tripbook://members').catch(() => Linking.openURL('https://tripbook.rohandighe1.workers.dev/?members=1'));
+      // A waitlist alert (server/adminalerts.js): open Members here (waiting for the page if the app is just starting).
+      if (data.kind === 'waitlist') return web.current?.injectJavaScript('(function t(n) { if (window.fvOpenMembers) window.fvOpenMembers(); else if (n) setTimeout(function () { t(n - 1); }, 500); })(30); true;');
       const id = data.flightId; if (typeof id === 'string' && /^[a-f0-9]{8,32}$/.test(id)) web.current?.injectJavaScript(`window.fvOpenFlight && window.fvOpenFlight(${JSON.stringify(id)}); true;`); };
     try { const r = Notifications.getLastNotificationResponse(); if (r) setTimeout(() => openFlight(r), 1500); } catch {}
     const tapSub = Notifications.addNotificationResponseReceivedListener(openFlight);

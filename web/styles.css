@@ -993,3 +993,17 @@ body.pp-open #app { visibility: hidden; }
 .waitlist h1 { margin: 0 0 4px; font: 700 30px/1.1 var(--display); letter-spacing: -.02em; }
 .waitlist p { margin: 0; color: var(--ink-2); line-height: 1.5; }
 .waitlist .btn:first-of-type { margin-top: 14px; }
+
+/* Members (admins: the waitlist) */
+.mem-h { font-size: 15px; margin: 18px 0 8px; }
+.mem-h:first-child { margin-top: 4px; }
+.mem-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.mem-row .av { flex: none; }
+.mem-who { flex: 1; min-width: 0; } .mem-who b, .mem-who small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mem-who small { color: var(--ink-2); font-size: 13px; }
+.mem-acts { display: flex; gap: 6px; flex: none; }
+.mem-acts .btn.sm { min-height: 32px; padding: 0 12px; font-size: 13.5px; }
+.mem-empty { margin: 0 0 8px; font-size: 14px; }
+.pill-s { font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 999px; background: var(--sunk); color: var(--ink-2); }
+#meBtn.has-badge { position: relative; }
+#meBtn.has-badge::after { content: attr(data-badge); position: absolute; top: -4px; right: -4px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: #fff; font: 700 11px/18px var(--sans, inherit); text-align: center; }

@@ -6,7 +6,7 @@ import { WorkerEntrypoint } from 'cloudflare:workers';
 import { sendPush } from './alerts.js';
 
 export class AdminAlerts extends WorkerEntrypoint {
-  /** Someone joined the waitlist: tell the admins, and open TripBook's Members when they tap it. */
+  /** Someone joined the waitlist: tell the admins, and open Members in FlightView when they tap it. */
   async waitlistJoined({ adminIds = [], name = '', email = '' } = {}) {
     const ids = adminIds.map(Number).filter(Number.isInteger);
     if (!ids.length) return { sent: 0 };
@@ -14,7 +14,7 @@ export class AdminAlerts extends WorkerEntrypoint {
     if (!results.length) return { sent: 0 };
     const who = [name, email && name ? `(${email})` : email].filter(Boolean).join(' ') || 'Someone';
     const messages = results.map(r => ({ to: r.token, title: 'New sign-up waiting', body: `${who} wants to use TripBook and FlightView. Tap to approve or decline.`,
-      sound: 'default', data: { kind: 'waitlist', url: 'tripbook://members' } }));
+      sound: 'default', data: { kind: 'waitlist' } }));
     await sendPush(this.env, messages);
     return { sent: messages.length };
   }
