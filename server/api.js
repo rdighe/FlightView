@@ -26,7 +26,7 @@
 //   POST   /api/parse {text} | {pass}     -> {drafts, pnr, passenger}       a pasted confirmation or a Wallet pass.json
 //   GET    /api/inbox                     -> {address, items}              forwarded-email imports (inbox.js)
 //   *      /api/friends/...               friends' flights (friends.js)
-//   DELETE /api/me                        delete all of this user's FlightView data
+//   DELETE /api/me[?account=1]            delete all of this user's FlightView data (and, with account=1, their TripBook account)
 import { authenticate, tripbook } from './auth.js';
 import { mapkitConfigured, mapkitToken } from './mapkit.js';
 import { bookingDrafts, parseBooking, parsePass } from './parse-booking.js';
@@ -214,6 +214,11 @@ export async function handleApi(req, env, url) {
     if (path[0] === 'me' && M === 'DELETE') {
       await env.DB.batch([...deleteAlertData(env, me.id), ...deleteActivityData(env, me.id), env.DB.prepare('DELETE FROM fv_shares WHERE user_id = ?').bind(me.id), env.DB.prepare('DELETE FROM fv_flights WHERE user_id = ?').bind(me.id),
         env.DB.prepare('DELETE FROM fv_inbox WHERE user_id = ?').bind(me.id), ...forgetFriends(env, me.id)]);
+      // ?account=1 also deletes the TripBook account that FlightView signs in with (App Store guideline 5.1.1(v)).
+      if (url.searchParams.get('account') === '1' && !me.dev) {
+        const r = await tripbook(env, '/api/me', me.token, 'DELETE');
+        if (!r.ok) { console.error(`TripBook DELETE /api/me: HTTP ${r.status}`); return err(502, 'Your flights are deleted, but the TripBook account could not be: try again in a moment'); }
+      }
       return json({ ok: true });
     }
 

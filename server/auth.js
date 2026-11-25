@@ -13,8 +13,8 @@ const sha256 = async s => [...new Uint8Array(await crypto.subtle.digest('SHA-256
 const devId = name => { let h = 2166136261; for (const c of name.toLowerCase()) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return -((h >>> 0) % 2147483647 || 1); };
 
 /** Sent through the service binding; the host part is ignored by the binding but must be a valid URL. */
-export function tripbook(env, path, token) {
-  return env.TRIPBOOK.fetch(new Request(`${env.TRIPBOOK_ORIGIN || 'https://tripbook'}${path}`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } }));
+export function tripbook(env, path, token, method = 'GET') {
+  return env.TRIPBOOK.fetch(new Request(`${env.TRIPBOOK_ORIGIN || 'https://tripbook'}${path}`, { method, headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } }));
 }
 
 /** {id, email, name, token} for the caller, null when not signed in. Throws when TripBook can't be reached. */
