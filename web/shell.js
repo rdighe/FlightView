@@ -119,6 +119,21 @@ function actionSheet(title, items) {
       mount: api => api.el.addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (b) { const it = items[+b.dataset.i]; done = true; res(it.value ?? it.label); api.close(); } }) });
   });
 }
+/* A question with a text field, in the page: never the browser's prompt(). In the iPhone app prompt() is a native
+   alert the web view has to present, and when one fails to appear the page waits for it forever (a frozen app; seen
+   in TripBook). Resolves with the text, or null when cancelled. readonly shows a value to copy. */
+function askSheet(title, { text = '', value = '', placeholder = '', inputmode = 'text', ok = 'Done', readonly = false } = {}) {
+  return new Promise(res => {
+    let answer = null;
+    openSheet({ title, left: readonly ? 'Done' : 'Cancel', right: readonly ? '' : ok, onClose: () => res(answer), onRight: api => api.el.querySelector('form').requestSubmit(),
+      body: `<form>${text ? `<p class="sheet-text">${esc(text)}</p>` : ''}<input class="field" name="v" value="${esc(String(value ?? ''))}" placeholder="${esc(placeholder)}" inputmode="${inputmode}" autocomplete="off" ${readonly ? 'readonly' : 'autofocus'} style="width:100%"><button hidden></button></form>`,
+      mount: api => {
+        const f = api.el.querySelector('form'), input = f.v;
+        f.onsubmit = e => { e.preventDefault(); if (readonly) return; answer = input.value; api.close(); };
+        if (readonly) setTimeout(() => { input.focus(); input.select(); }, 80);
+      } });
+  });
+}
 function confirmSheet(title, text, yes = 'Delete') {
   return new Promise(res => {
     let done = false;
@@ -175,7 +190,7 @@ function signOut() {
 async function shareLink(title, text, url) {
   if (NATIVE) return postNative({ type: 'share', title, message: `${text}\n${url}`, url });
   if (navigator.share) { try { await navigator.share({ title, text, url }); return; } catch (e) { if (e?.name === 'AbortError') return; } }
-  try { await navigator.clipboard.writeText(url); toast('Link copied'); } catch { prompt('Copy this link', url); }
+  try { await navigator.clipboard.writeText(url); toast('Link copied'); } catch { askSheet('Copy this link', { value: url, readonly: true }); }
 }
 async function saveFile(name, type, data) {
   const blob = data instanceof Blob ? data : new Blob([data], { type });

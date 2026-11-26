@@ -1785,7 +1785,7 @@ async function refreshInbox(slot, n) {
 function bindCopy(root) {
   root.querySelectorAll('[data-copy]').forEach(b => b.onclick = async e => {
     e.preventDefault(); e.stopPropagation();
-    try { await navigator.clipboard.writeText(b.dataset.copy); toast('Copied'); } catch { prompt('Copy this', b.dataset.copy); }
+    try { await navigator.clipboard.writeText(b.dataset.copy); toast('Copied'); } catch { askSheet('Copy this', { value: b.dataset.copy, readonly: true }); }
   });
 }
 /* Tell the person when an email added flights since they last looked. */
@@ -1976,7 +1976,7 @@ function friendsSheet() {
     on('[data-invite]', async e => { e.currentTarget.disabled = true; try { FRIEND_STATE.invite = await apiFetch('/api/friends/invite', { method: 'POST' }); draw(); shareInvite(); } catch (err) { toast(err.message); } });
     on('[data-share-invite]', shareInvite);
     on('[data-invite-off]', async () => { try { await apiFetch('/api/friends/invite', { method: 'DELETE' }); FRIEND_STATE.invite = null; draw(); toast('The link no longer works'); } catch (err) { toast(err.message); } });
-    el.querySelector('[data-paste-invite]').onclick = () => { const v = prompt('Paste the invite link'); const code = (/(?:join[=/])([a-f0-9]{8,32})/.exec(v || '') || [])[1]; if (code) { api.close(); joinSheet(code); } else if (v) toast("That isn't a FlightView invite link"); };
+    el.querySelector('[data-paste-invite]').onclick = async () => { const v = await askSheet('Follow a friend', { text: 'Paste the invite link they sent you.', placeholder: 'https://…/?join=…', inputmode: 'url', ok: 'Open' }); const code = (/(?:join[=/])([a-f0-9]{8,32})/.exec(v || '') || [])[1]; if (code) { api.close(); joinSheet(code); } else if (v) toast("That isn't a FlightView invite link"); };
     el.querySelectorAll('[data-accept]').forEach(b => b.onclick = () => { const r = FRIEND_STATE.requests.find(x => x.id === b.dataset.accept); api.close(); if (r) acceptSheet(r); });
     el.querySelectorAll('[data-decline]').forEach(b => b.onclick = async () => { try { await apiFetch(`/api/friends/${b.dataset.decline}`, { method: 'DELETE' }); await reload(); } catch (err) { toast(err.message); } });
     el.querySelectorAll('[data-alerts]').forEach(b => b.onchange = () => setAlerts(b.dataset.alerts, b.checked));
