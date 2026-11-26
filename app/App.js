@@ -53,7 +53,7 @@ async function pushToken() {
 
 // Reminders for each upcoming flight: 24 h and 3 h before departure, and at boarding (departure − 40 min).
 // The web app sends {type: 'reminders', flights: [...], serverAlerts} whenever its flight list changes. With
-// serverAlerts the server already pushes boarding, gate and delay alerts, so the app leaves those out.
+// serverAlerts the server already pushes boarding, gate and delay alerts, so the app keeps only the 3 h reminder.
 function remindersFor(f, serverAlerts) {
   const name = `${f.number ? f.number + ' ' : ''}${f.from} → ${f.to}`;
   const where = [f.terminal && `Terminal ${f.terminal}`, f.gate && `Gate ${f.gate}`].filter(Boolean).join(' · ');
@@ -61,7 +61,7 @@ function remindersFor(f, serverAlerts) {
     { id: `${f.id}:24h`, at: f.dep - 24 * 3600e3, title: name, body: `Tomorrow at ${f.depLocal} from ${f.fromCity || f.from}.` },
     { id: `${f.id}:3h`, at: f.dep - 3 * 3600e3, title: name, body: `Departs in 3 hours, at ${f.depLocal}${where ? ` · ${where}` : ''}.` },
     { id: `${f.id}:board`, at: f.board, title: `Boarding · ${name}`, body: `Boarding starts around ${f.boardLocal}${where ? ` · ${where}` : ''}.` },
-  ].filter(r => !(serverAlerts && r.id.endsWith(':board')));
+  ].filter(r => !(serverAlerts && !r.id.endsWith(':3h')));
 }
 async function scheduleFlights(flights, serverAlerts) {
   if (!(await notificationsAllowed())) return;
