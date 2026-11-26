@@ -1,7 +1,7 @@
 // Push alerts to the iPhone app, even while it is closed.
 //   - The app gets an Expo push token and the web app inside it registers it: POST /api/push-tokens {token}; signing
 //     out removes it (DELETE /api/push-tokens {token}).
-//   - Which alerts a person wants: GET/PUT /api/alerts (fv_alert_prefs; every kind on by default).
+//   - Which alerts a person wants: GET/PUT /api/alerts (fv_alert_prefs; every kind but takeoff on by default).
 //   - The cron (worker.js scheduled, every 5 min) refreshes the flights of people with a registered phone that are within
 //     24 h of departure or in the air (within the quota rules in status.js), compares them with what was last pushed
 //     (fv_notify_log, so nothing is sent twice) and sends through the Expo push service (no key needed).
@@ -19,12 +19,15 @@ const TOKEN_RE = /^(Exponent|Expo)PushToken\[[\w-]{10,200}\]$/;
 export const KINDS = ['gate', 'delay', 'cancel', 'depart', 'land', 'boarding', 'connection'];
 // What friends following someone hear about (not gates, boarding or connections: those are for the traveller).
 const FRIEND_KINDS = ['delay', 'cancel', 'divert', 'depart', 'land'];
-const DEFAULTS = Object.fromEntries(KINDS.map(k => [k, true]));
-async function prefsOf(env, userId) {
+// On by default, except your own takeoff: you're on the plane, and the push arrives stale once you land.
+const DEFAULTS = { ...Object.fromEntries(KINDS.map(k => [k, true])), depart: false };
+async function storedPrefs(env, userId) { // only what the person chose, so changing a default reaches everyone who didn't
   const row = await env.DB.prepare('SELECT data FROM fv_alert_prefs WHERE user_id = ?').bind(userId).first();
   let p = {}; try { p = row ? JSON.parse(row.data) : {}; } catch {}
-  return { ...DEFAULTS, clock: '24', ...p };
+  return p;
 }
+const withDefaults = p => ({ ...DEFAULTS, clock: '24', ...p });
+const prefsOf = async (env, userId) => withDefaults(await storedPrefs(env, userId));
 
 /** /api/push-tokens and /api/alerts. Returns a Response, or null when the path is not one of these. */
 export async function alertsApi(req, env, me, path) {
@@ -44,11 +47,11 @@ export async function alertsApi(req, env, me, path) {
   }
   if (path[0] === 'alerts') {
     if (M === 'PUT' || M === 'PATCH') {
-      const b = await body(), cur = await prefsOf(env, me.id), next = { ...cur };
+      const b = await body(), next = await storedPrefs(env, me.id);
       for (const k of KINDS) if (typeof b.prefs?.[k] === 'boolean') next[k] = b.prefs[k];
       if (b.prefs?.clock === '12' || b.prefs?.clock === '24') next.clock = b.prefs.clock;
       await env.DB.prepare('INSERT OR REPLACE INTO fv_alert_prefs (user_id, data, updated) VALUES (?, ?, ?)').bind(me.id, JSON.stringify(next), Date.now()).run();
-      return json({ prefs: next });
+      return json({ prefs: withDefaults(next) });
     }
     if (M === 'GET') {
       const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM fv_push_tokens WHERE user_id = ?').bind(me.id).first();
@@ -82,23 +85,28 @@ const where = (term, gate, label = 'Gate') => [term && `Terminal ${term}`, gate 
 export function flightEvents(f, log, prefs, now = Date.now()) {
   const out = [], sent = k => log.get(k) || [], clock = prefs.clock;
   const add = (kind, value, body) => { if (!sent(kind).includes(value)) out.push({ kind, value, title: title(f), body }); };
+  const quiet = (kind, value) => { if (!sent(kind).includes(value)) out.push({ kind, value, quiet: true }); }; // logged, not pushed
   const dep = depMs(f), sd = T(f.sched_dep), tz = f.from?.tz, gone = hasDeparted(f), landed = hasLanded(f), ahead = !gone && now < dep;
   if (f.status === 'cancelled') { add('cancel', '', `Cancelled. Check with ${f.airline?.name || 'the airline'} about rebooking.`); return out; }
   if (f.status === 'diverted') add('divert', code(f.diverted_to), f.diverted_to ? `Diverted to ${f.diverted_to.city || code(f.diverted_to)} (${code(f.diverted_to)}) instead of ${f.to?.city || code(f.to)}. Check with ${f.airline?.name || 'the airline'}.`
     : `Diverted: it won't land in ${f.to?.city || code(f.to)} as planned. Check with ${f.airline?.name || 'the airline'}.`);
+  // Gates: the first terminal/gate heard is logged quietly (the boarding reminder carries it); only a real change of a
+  // known gate or terminal is pushed. A source that leaves a field out isn't a change.
   if (ahead && (f.dep_gate || f.dep_terminal)) {
-    const v = `${f.dep_terminal}|${f.dep_gate}`, last = sent('gate')[0];
-    if (last != null && last !== v) {
-      const [t0, g0] = last.split('|');
-      add('gate', v, f.dep_gate && g0 && f.dep_gate !== g0 ? `Gate changed to ${f.dep_gate} (was ${g0})${f.dep_terminal ? `, Terminal ${f.dep_terminal}` : ''}.`
-        : `Now ${where(f.dep_terminal, f.dep_gate)}${t0 && t0 !== f.dep_terminal ? ` (was Terminal ${t0})` : ''}.`);
-    } else add('gate', v, f.dep_gate ? `Gate ${f.dep_gate}${f.dep_terminal ? `, Terminal ${f.dep_terminal}` : ''}. Departs ${fmtTime(dep, tz, clock)}.`
-      : `Departs from Terminal ${f.dep_terminal} at ${fmtTime(dep, tz, clock)}. The gate isn't out yet.`);
+    const term = f.dep_terminal || '', gate = f.dep_gate || '', v = `${term}|${gate}`, last = sent('gate')[0];
+    if (last == null) quiet('gate', v);
+    else if (last !== v) {
+      const [t0, g0] = last.split('|'), gateMoved = gate && g0 && gate !== g0, termMoved = term && t0 && term !== t0;
+      if (gateMoved) add('gate', v, `Gate changed to ${gate} (was ${g0})${term ? `, Terminal ${term}` : ''}.`);
+      else if (termMoved) add('gate', v, `Now ${where(term, gate)} (was Terminal ${t0}).`);
+      else quiet('gate', v); // filled in (gate published, terminal added): the boarding reminder says where
+    }
   }
   if (ahead && isFinite(sd) && isFinite(T(f.est_dep))) {
     const est = T(f.est_dep), delay = (est - sd) / MIN, last = sent('delay')[0], lastMs = T(last);
     const value = new Date(est).toISOString();
-    if (isFinite(lastMs) ? Math.abs(est - lastMs) >= 15 * MIN : delay >= 15)
+    // First alert at 15 min late; after that only when the time moves another 30 min, or it's back on time.
+    if (isFinite(lastMs) ? Math.abs(est - lastMs) >= 30 * MIN || (delay < 5 && (lastMs - sd) / MIN >= 5) : delay >= 15)
       add('delay', value, delay >= 5 ? `Delayed ${dur(delay)}. Now departs ${fmtTime(est, tz, clock)} (scheduled ${fmtTime(sd, tz, clock)}).`
         : `Back on time: departs ${fmtTime(est, tz, clock)}.`);
   }
@@ -206,8 +214,10 @@ export async function runAlerts(env, now = Date.now()) {
     for (const e of events) {
       // Logged even when that kind is turned off, so turning it on later doesn't replay old news.
       logged.push(env.DB.prepare('INSERT OR IGNORE INTO fv_notify_log (flight_id, kind, value, sent) VALUES (?, ?, ?, ?)').bind(e.f.id, e.kind, e.value, now));
+      if (e.quiet) continue;
       const pref = { divert: 'cancel', belt: 'land' }[e.kind] || e.kind;
-      if (prefs[pref] === false) continue;
+      if (!prefs[pref]) continue;
+      if (e.kind === 'land' && !e.f.baggage) continue; // the traveller hears once, with the belt ('belt' follows when known)
       for (const t of to) messages.push({ to: t, title: e.title, body: e.body, sound: 'default', data: { flightId: e.f.id, kind: e.kind } });
     }
     // Friends who follow this person with alerts on hear the big moments too, as "Maya · UA 857" (no seat or booking).
@@ -218,9 +228,9 @@ export async function runAlerts(env, now = Date.now()) {
     const who = (await env.DB.prepare('SELECT name, email FROM fv_users WHERE user_id = ?').bind(user).first()) || {};
     const name = who.name || (who.email || '').split('@')[0] || 'A friend';
     for (const w of watchers) {
-      const wPrefs = await prefsOf(env, w.user_id), wTo = tokens.filter(t => t.user_id === w.user_id).map(t => t.token);
+      // The per-friend Alerts switch decides these; the settings toggles are about your own flights.
+      const wTo = tokens.filter(t => t.user_id === w.user_id).map(t => t.token);
       for (const e of friendly) {
-        if (wPrefs[{ divert: 'cancel', belt: 'land' }[e.kind] || e.kind] === false) continue;
         for (const t of wTo) messages.push({ to: t, title: `${name} · ${e.title}`, body: e.body, sound: 'default', data: { friendFlightId: e.f.id, kind: e.kind } });
       }
     }

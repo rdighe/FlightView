@@ -1098,8 +1098,8 @@ window.fvPushToken = async token => {
    push-to-start token. The server pushes status changes to them (server/liveactivity.js). */
 window.fvLiveTokens = list => { for (const t of list || []) apiFetch('/api/live-activities', { method: 'POST', body: JSON.stringify(t) }).catch(() => {}); };
 window.fvOpenFlight = async id => { if (!FLIGHTS.some(f => f.id === id)) await loadFlights(); if (FLIGHTS.some(f => f.id === id)) openDetail(id); };
-const ALERTS = [['gate', 'Gate and terminal', 'When they are assigned or change'], ['delay', 'Delays', 'Late by 15 min or more, or the estimate moves'],
-  ['cancel', 'Cancellations and diversions', ''], ['depart', 'Takeoff', 'When your flight leaves the ground'], ['land', 'Landing and bags', 'With the baggage belt when known'],
+const ALERTS = [['gate', 'Gate changes', 'When a known gate or terminal changes'], ['delay', 'Delays', 'Late by 15 min or more, then if it moves another 30 min'],
+  ['cancel', 'Cancellations and diversions', ''], ['depart', 'Takeoff', 'When your flight leaves the ground'], ['land', 'Baggage belt', 'Once you land, when the belt is known'],
   ['boarding', 'Boarding reminder', 'About 40 min before departure, with the gate'], ['connection', 'Connections at risk', 'When a delay makes a connection tight']];
 function alertsGroup() {
   return `<div class="sheet-sep"><span>Alerts</span></div>
