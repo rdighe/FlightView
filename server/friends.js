@@ -4,7 +4,8 @@
 // side can stop at any time.
 //
 //   GET    /api/friends                         -> {following, sharing, requests, invite}
-//   POST   /api/friends {email}                 -> {friend, known}         share my flights with this person
+//   POST   /api/friends {email}                 -> {friend}                share my flights with this person (the answer never
+//                                                                         says whether that email has an account)
 //   POST   /api/friends/:id/accept {shareBack}  -> {ok}                    accept a request (and share mine back)
 //   PATCH  /api/friends/:id {alerts}            -> {ok}                    alerts about a friend's flights
 //   DELETE /api/friends/:id                     -> {ok}                    stop sharing, stop following, or decline
@@ -138,10 +139,10 @@ export async function handleFriends(req, env, url, me, path) {
     if (to === email) return err(400, "That's your own address");
     const known = await env.DB.prepare('SELECT user_id AS id, email, name FROM fv_users WHERE email = ? ORDER BY updated DESC LIMIT 1').bind(to).first();
     const cur = await env.DB.prepare(`SELECT id, status FROM fv_friends WHERE sharer_id = ? AND (viewer_email = ? ${known ? 'OR viewer_id = ?' : ''})`).bind(...[me.id, to, known?.id].filter(v => v !== undefined)).first();
-    if (cur) return json({ friend: { id: cur.id, status: cur.status }, known: !!known });
+    if (cur) return json({ friend: { id: cur.id, status: cur.status } });
     const id = rid(8), now = Date.now();
     await env.DB.prepare(`INSERT INTO fv_friends (id, sharer_id, viewer_email, viewer_id, status, alerts, created, updated) VALUES (?, ?, ?, NULL, 'pending', 0, ?, ?)`).bind(id, me.id, to, now, now).run();
-    return json({ friend: { id, status: 'pending' }, known: !!known }, 201);
+    return json({ friend: { id, status: 'pending' } }, 201);
   }
 
   if (sub === 'invite' && !path[2]) {

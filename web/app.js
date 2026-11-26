@@ -1943,8 +1943,8 @@ function friendsSheet() {
   const shareWith = async (email, btn) => {
     const msg = api.el.querySelector('#shareEmail .form-msg'); msg.textContent = ''; if (btn) btn.disabled = true;
     try {
-      const r = await apiFetch('/api/friends', { method: 'POST', body: JSON.stringify({ email }) });
-      toast(r.known ? `Shared. ${email} sees a request next time they open FlightView` : `Shared. ${email} sees it once they sign in to FlightView with that address`);
+      await apiFetch('/api/friends', { method: 'POST', body: JSON.stringify({ email }) });
+      toast(`Shared. ${email} sees a request when they open FlightView with that address`);
       await reload();
     } catch (e) { msg.textContent = e.message; if (btn) btn.disabled = false; }
   };

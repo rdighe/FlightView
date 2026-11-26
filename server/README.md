@@ -3,7 +3,7 @@
 One Cloudflare Worker, `flightview` (https://flightview.rohandighe1.workers.dev): the flights API (D1), flight lookup
 and live position, the website (Workers KV `SITE`) and public share links. Sign-in is TripBook's: every request's
 `Authorization: Bearer <token>` is checked with TripBook's `GET /api/me` over the `TRIPBOOK` service binding (cached
-5 minutes per token), and flights are keyed by the TripBook user id.
+a minute per token), and flights are keyed by the TripBook user id.
 
 | File | What it does |
 |---|---|
@@ -72,8 +72,10 @@ belt), boarding and tight-connection alerts. `fv_notify_log` keeps what was sent
 
 People forward airline and agency confirmations to `flights@foodscape.blog` from the address they sign in with. The
 Worker's `email` handler (`inbox.js`) reads the message, finds the account in `fv_users` (filled whenever someone uses
-the app) by the envelope sender, the From header or `X-Forwarded-For` (`+tags` ignored, so Gmail's automatic forwarding
-works), drops mail that fails DMARC or SPF, adds new flights (duplicates skipped) and logs one `fv_inbox` row. Unknown
+the app) by the envelope sender when SPF passed for its domain, or the From header when DMARC (or aligned DKIM) passed,
+as reported in Cloudflare's own `Authentication-Results` header at the top of the message (`+tags` ignored, so Gmail's
+automatic forwarding works; `X-Forwarded-For` and results added lower down are never believed), drops mail that fails
+DMARC or SPF, adds new flights (duplicates skipped) and logs one `fv_inbox` row. Unknown
 senders are ignored without a reply. Nothing is sent back; the app shows the log.
 
 Set up once in the Cloudflare dashboard (this cannot be done from wrangler.toml):

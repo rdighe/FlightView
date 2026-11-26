@@ -1,12 +1,13 @@
 // FlightView has no accounts of its own: it trusts TripBook's sessions. The caller's bearer token is checked by asking
 // TripBook's GET /api/me over the TRIPBOOK service binding, which answers {user: {id, email, name, status}} or 401.
 // status is TripBook's waitlist: only 'active' accounts may use FlightView (api.js answers 403 {waitlist} otherwise).
-// Good answers are kept in memory for 5 minutes per token (keyed by a SHA-256 of the token, never the token itself).
+// Good answers are kept in memory for a minute per token (keyed by a SHA-256 of the token, never the token itself).
 //
 // Local testing: with ALLOW_DEV_AUTH="true" (only ever set for `wrangler dev`), "Authorization: Dev <name>" signs in as a
 // stable fake user whose id is negative, so it can never collide with a real TripBook user id.
 
-const TTL = 5 * 60 * 1000, BAD_TTL = 30 * 1000;
+// A minute, so a TripBook "Sign out everywhere", an account deletion or a declined account reaches FlightView quickly.
+const TTL = 60 * 1000, BAD_TTL = 30 * 1000;
 const seen = new Map(); // sha256(token) -> {user, until}
 
 const sha256 = async s => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map(b => b.toString(16).padStart(2, '0')).join('');

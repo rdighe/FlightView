@@ -32,7 +32,7 @@ FlightView has **no sign-in of its own**. The TripBook server signs people in, a
   same key TripBook uses, so signing in on foodscape.blog/travel/ signs you in to both apps (same origin).
 - Every FlightView API call sends `Authorization: Bearer <token>`. The FlightView Worker checks it by calling TripBook's
   `GET /api/me` through a **service binding** (`[[services]] binding = "TRIPBOOK", service = "tripbook"`), which returns
-  `{user: {id, email, name}}` or 401. Cache valid results in memory for 5 minutes per token (key on a SHA-256 of the
+  `{user: {id, email, name}}` or 401. Cache valid results in memory for a minute per token (key on a SHA-256 of the
   token). FlightView data is keyed by that TripBook `user.id`.
 - Web sign-in when FlightView is opened on its own origin: same as TripBook's `showSignIn` (Google button) but the button
   goes to `https://tripbook.rohandighe1.workers.dev/api/auth/google/start?redirect=<this page>`; the page then picks up
