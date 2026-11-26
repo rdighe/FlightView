@@ -28,6 +28,10 @@ const LOCK_AFTER_MS = 5 * 60 * 1000; // with the lock on, ask for Face ID again 
 // while away, iOS can leave the web view with a map that no longer responds and cards that no longer change.
 const RELOAD_AFTER_MS = 3 * 60 * 1000;
 const PING_TIMEOUT_MS = 3000; // a live page answers within a frame; no answer means its web process is gone or its frames have stopped
+// While the app is open the page is also checked every 10 s, not only on coming back: a page can lock up a moment after
+// it returns (the map trying to recover its drawing surface), which a single check on return misses. The page gets
+// longer to answer then, so a busy moment (a big import) doesn't count as a lock-up.
+const WATCHDOG_EVERY_MS = 10000, WATCHDOG_TIMEOUT_MS = 8000;
 const LOCK_FILE = FS.documentDirectory + 'face-id-lock';
 const SEEN_FILE = FS.documentDirectory + 'flight-status.json';
 
@@ -142,14 +146,18 @@ export default function App() {
     setWebKey(k => k + 1);
   }, []);
   // Back in the app: ask the page to answer. A dead or emptied page can't, so remount it.
-  const checkAlive = useCallback(() => {
+  const checkAlive = useCallback((timeoutMs = PING_TIMEOUT_MS) => {
     if (!pageReady.current || ping.current) return;
     const id = String(Date.now());
-    ping.current = { id, timer: setTimeout(() => { ping.current = null; if (AppState.currentState === 'active') remount(); }, PING_TIMEOUT_MS) };
+    ping.current = { id, timer: setTimeout(() => { ping.current = null; if (AppState.currentState === 'active') remount(); }, timeoutMs) };
     // Answered from an animation frame: a page whose frames have stopped (its map frozen, its tabs not switching) can't
     // answer, and is reloaded like a dead one.
-    web.current?.injectJavaScript(`requestAnimationFrame(function () { window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'nativePong', id: ${JSON.stringify(id)}, alive: !!(document.body && document.body.childElementCount) })); }); true;`);
+    web.current?.injectJavaScript(`requestAnimationFrame(function () { window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'nativePong', id: ${JSON.stringify(id)}, alive: !!(document.body && document.body.childElementCount), healthy: !window.fvHealthy || window.fvHealthy() })); }); true;`);
   }, [remount]);
+  useEffect(() => {
+    const t = setInterval(() => { if (AppState.currentState === 'active' && !authing.current) checkAlive(WATCHDOG_TIMEOUT_MS); }, WATCHDOG_EVERY_MS);
+    return () => clearInterval(t);
+  }, [checkAlive]);
 
   // One Face ID prompt at a time. The prompt itself sends the app to "inactive" and back to "active", so the
   // background timer is cleared before asking; otherwise coming back from the prompt would ask again, in a loop.
@@ -220,7 +228,12 @@ export default function App() {
   const onMessage = useCallback(async e => {
     let m; try { m = JSON.parse(e.nativeEvent.data); } catch { return; }
     if (m?.type === 'nativePong') {
-      if (ping.current?.id === m.id) { clearTimeout(ping.current.timer); ping.current = null; if (!m.alive) remount(); }
+      if (ping.current?.id === m.id) {
+        clearTimeout(ping.current.timer); ping.current = null;
+        if (!m.alive) remount();
+        // Alive, but its map lost its drawing surface: the page rebuilds the map itself (fvResume), no reload needed.
+        else if (m.healthy === false) web.current?.injectJavaScript('window.fvResume && window.fvResume(); true;');
+      }
       return;
     }
     try {

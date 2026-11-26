@@ -230,7 +230,17 @@ function mapStyle() {
     ],
   };
 }
+/* iOS can take a map's WebGL drawing surface away while the app is in the background. Apple Maps and the globe both
+   draw with WebGL; a surface that is lost leaves a map that no longer draws or answers, so it is noted here (the event
+   doesn't bubble, so the listener captures it on its way down to whichever canvas it is for) and resumed() rebuilds
+   the map. */
+let MAP_LOST = false;
+function watchMapSurface() {
+  if (watchMapSurface.on) return; watchMapSurface.on = true;
+  $('#map').addEventListener('webglcontextlost', () => { MAP_LOST = true; }, true);
+}
 function initMap() {
+  watchMapSurface();
   if (map || MK || MK_STATE === 'loading') return;
   if (mapPref() === 'apple' && !new URLSearchParams(location.search).get('share')) return initAppleMap();
   initGlobe();
@@ -279,8 +289,12 @@ async function initAppleMap() {
   MK_STATE = 'loading';
   const fail = why => { if (MK_STATE === 'failed') return; MK_STATE = 'failed'; MK_WHY = why; try { MK?.destroy(); } catch {} MK = null; $('#map').innerHTML = ''; initGlobe(); };
   try {
-    const tok = await apiFetch('/api/mapkit-token', { noSignOut: true }).catch(e => { throw new Error(e.status === 404 ? 'not set up' : 'unavailable'); });
-    await loadMapKit();
+    // Neither the token nor Apple's script may hang the map: a phone just back from the background can take a while to
+    // get its network back, and a request that never ends would leave the map loading for good. After 12 s the globe
+    // takes over; the next return to the app tries Apple Maps again (resumed).
+    const timeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('unavailable')), ms))]);
+    const tok = await timeout(apiFetch('/api/mapkit-token', { noSignOut: true }).catch(e => { throw new Error(e.status === 404 ? 'not set up' : 'unavailable'); }), 12000);
+    await timeout(loadMapKit(), 12000);
     if (!initAppleMap.done) {
       initAppleMap.done = true;
       mapkit.init({ authorizationCallback: done => { if (tok.token && !initAppleMap.used) { initAppleMap.used = true; return done(tok.token); } apiFetch('/api/mapkit-token', { noSignOut: true }).then(r => done(r.token)).catch(() => done('')); } });
@@ -355,7 +369,7 @@ function mkFit(pts, padding, animate, sel) {
 function switchMap() {
   try { MK?.destroy(); } catch {} MK = null;
   try { map?.remove(); } catch {} map = null;
-  mapLoaded = false; MARKERS = []; MK_STATE = ''; MK_WHY = ''; $('#map').innerHTML = '';
+  mapLoaded = false; MARKERS = []; MK_STATE = ''; MK_WHY = ''; MAP_LOST = false; $('#map').innerHTML = '';
   initMap();
 }
 
@@ -877,9 +891,15 @@ function resumed() {
   const standalone = !NATIVE && (navigator.standalone || matchMedia('(display-mode: standalone)').matches);
   if (standalone && away > 10 * 60000) return location.reload();
   tick(true);
-  if (away > 10 * 60000 && (map || MK)) switchMap();
+  // The map is built afresh after a long absence, or whenever its drawing surface was lost. Apple Maps also after a
+  // minute away: it can come back with a frozen surface that hasn't reported itself lost (a freeze seen on iPhone),
+  // and rebuilding it is quick (the script and tiles are cached). A map that failed to load gets another try.
+  const stale = MAP_LOST || away > 10 * 60000 || (MK && away > 60000) || (MK_STATE === 'failed' && mapPref() === 'apple' && MK_WHY === 'unavailable' && away > 60000);
+  if (stale && (map || MK || MK_STATE === 'failed')) switchMap();
   else if (map) { try { map.resize(); map.triggerRepaint(); } catch {} }
 }
+/* For the iPhone app's check that the page is alive (App.js checkAlive): false when the map has lost its surface. */
+window.fvHealthy = () => !MAP_LOST;
 async function tick(force) {
   if (document.visibilityState !== 'visible' && !(NATIVE && APP_ACTIVE)) return;
   $$('[data-cd]').forEach(el => { const f = flightById(el.dataset.cd); if (f) el.textContent = el.hasAttribute('data-short') ? shortCd(countdown(f).main) : countdown(f).main; });
