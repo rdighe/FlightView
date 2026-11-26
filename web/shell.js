@@ -71,9 +71,45 @@ function openSheet({ title = '', left = 'Close', right = '', body = '', wide = f
   const key = e => { if (e.key === 'Escape' && document.body.lastElementChild === bg) api.close(); };
   bg.addEventListener('click', e => { if (e.target === bg || e.target.closest('[data-sheet-close]')) api.close(); else if (e.target.closest('[data-sheet-right]')) onRight?.(api); });
   document.addEventListener('keydown', key);
+  sheetSwipe(bg, api.el, () => api.close());
   document.body.appendChild(bg); mount?.(api);
   setTimeout(() => (api.el.querySelector('[autofocus]') || api.el.querySelector('.sheet-top button'))?.focus(), 60);
   return api;
+}
+/* Swipe a sheet down to close it, as on iOS (phones only; wide screens show sheets as centred dialogs). A drag from the
+   grabber or title bar always moves the sheet; one that starts in the content only does when it pulls down while the
+   content is scrolled to the top, so scrolling the content still works. Let go past a third of the way (or with a
+   quick flick) and it closes; otherwise it springs back. Text fields, switches and sliders never start a drag. */
+function sheetSwipe(bg, el, close) {
+  const body = el.querySelector('.sheet-body'), d = { on: false, drag: false, y: 0, dy: 0, pts: [], inBody: false, top: 0 };
+  const phone = () => !matchMedia('(min-width: 700px)').matches;
+  el.addEventListener('touchstart', e => {
+    if (!phone() || e.touches.length > 1) { d.on = false; return; }
+    Object.assign(d, { on: true, drag: false, y: e.touches[0].clientY, dy: 0, pts: [], inBody: !!e.target.closest('.sheet-body'), top: body.scrollTop });
+  }, { passive: true });
+  el.addEventListener('touchmove', e => {
+    if (!d.on) return;
+    const y = e.touches[0].clientY;
+    if (!d.drag) {
+      const dy = y - d.y; if (Math.abs(dy) < 6) return;
+      if (dy < 0 || (d.inBody && (d.top > 0 || body.scrollTop > 0)) || e.target.closest('input, select, textarea, [data-noswipe]')) { d.on = false; return; }
+      Object.assign(d, { drag: true, y, pts: [[e.timeStamp, 0]] }); el.style.animation = 'none'; el.style.transition = 'none';
+    }
+    e.preventDefault();
+    const off = Math.max(0, y - d.y); d.dy = off;
+    d.pts.push([e.timeStamp, off]); while (d.pts.length > 2 && e.timeStamp - d.pts[0][0] > 100) d.pts.shift(); // the last ~0.1 s, for the flick speed
+    el.style.transform = `translateY(${off}px)`;
+    bg.style.backgroundColor = `color-mix(in srgb, var(--scrim) ${Math.round(100 * Math.max(0, 1 - off / el.offsetHeight))}%, transparent)`;
+  }, { passive: false });
+  const end = () => {
+    if (!d.on) return; d.on = false; if (!d.drag) return;
+    const [a, b] = [d.pts[0], d.pts[d.pts.length - 1]], vy = a && b && b[0] > a[0] ? (b[1] - a[1]) / (b[0] - a[0]) : 0; // px per ms
+    const h = el.offsetHeight, shut = d.dy > Math.min(140, h / 3) || (vy > 0.5 && d.dy > 24);
+    el.style.transition = 'transform .28s var(--ease)'; bg.style.transition = 'background-color .28s';
+    if (shut) { el.style.transform = `translateY(${h + 40}px)`; bg.style.backgroundColor = 'transparent'; setTimeout(close, 240); }
+    else { el.style.transform = ''; bg.style.backgroundColor = ''; }
+  };
+  el.addEventListener('touchend', end); el.addEventListener('touchcancel', end);
 }
 function actionSheet(title, items) {
   return new Promise(res => {
