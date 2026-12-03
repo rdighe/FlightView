@@ -182,7 +182,7 @@ function signOut() {
   postNative({ type: 'live', items: [], auth: '' }); // the iPhone app clears its widgets and ends Live Activities
   // Leave nothing personal behind on a shared computer: the session (shared with TripBook on foodscape.blog), cached
   // flights, trips and inbox, and the offline copies of tickets, files and map tiles. Only the theme choice stays.
-  try { for (const k of Object.keys(localStorage)) if (/^(fv|tb):/.test(k) && !/:theme$/.test(k)) localStorage.removeItem(k); } catch {}
+  try { for (const k of Object.keys(localStorage)) if (/^(fv|tb):/.test(k) && !/:(theme|agents-intro)$/.test(k)) localStorage.removeItem(k); } catch {}
   const go = () => { if (HOSTED) location.replace('/travel/'); else location.replace(BASE); };
   const wipe = typeof caches === 'undefined' ? Promise.resolve() : Promise.all(['fv-tiles', 'tb-docs', 'tb-tiles'].map(c => caches.delete(c).catch(() => {})));
   Promise.race([wipe, new Promise(r => setTimeout(r, 1500))]).then(go, go);

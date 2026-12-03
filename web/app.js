@@ -161,6 +161,7 @@ async function startApp() {
   postNative({ type: 'push' }); // the iPhone app answers with window.fvPushToken(token) when notifications are allowed
   await loadFlights(true);
   const id = new URLSearchParams(location.search).get('flight'); if (id && FLIGHTS.some(f => f.id === id)) openDetail(id, { replace: true });
+  else setTimeout(agentsIntro, 800);
   startSocial();
   setInterval(tick, 30000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') resumed(); else HIDDEN_AT = HIDDEN_AT || Date.now(); });
@@ -2005,6 +2006,7 @@ function settingsSheet() {
   const lockOn = !!window.fvNative?.lock;
   openSheet({ title: 'Settings', left: 'Done',
     body: `<div class="acct"><span class="av lg">${esc(initials(me.name || me.email))}</span><div><b>${esc(me.name || 'Signed in')}</b><small>${esc(me.email || '')}</small><small class="faint">TripBook account</small></div></div>
+      <div class="menu-list">${row('data-x="agents"', 'connect', 'Connect your AI assistant', 'Use your flights and trips from Claude or ChatGPT')}</div>
       <div class="set-group"><div class="set-row"><span>Appearance</span>${seg('theme', [['light', 'Light'], ['dark', 'Dark'], ['system', 'System']], PREF.theme)}</div>
         <div class="set-row"><span>Distance</span>${seg('units', [['km', 'km'], ['mi', 'mi']], PREF.units)}</div>
         <div class="set-row"><span>Clock</span>${seg('clock', [['24', '24 h'], ['12', '12 h']], PREF.clock)}</div>
@@ -2037,6 +2039,7 @@ function settingsSheet() {
         const x = e.target.closest('[data-x]')?.dataset.x; if (!x) return;
         if (x === 'csv') exportCSV();
         if (x === 'friends') { api.close(); friendsSheet(); }
+        if (x === 'agents') { api.close(); agentsSheet(); }
         if (x === 'members') { api.close(); membersSheet(); }
         if (x === 'tb') { if (NATIVE) postNative({ type: 'openTripBook' }); else location.href = HOSTED ? '/travel/tripbook/' : TB_SERVER + '/'; }
         if (x === 'out') signOut();
@@ -2098,6 +2101,56 @@ function membersSheet() {
     });
     await load();
   } });
+}
+/* ================= AI agents (TripBook's MCP server, server/mcp/ there) =================
+   One connection reads and adds to both TripBook and FlightView. Claude takes an install link that opens its "Add custom
+   connector" with the name and address filled in; ChatGPT has no such link, so its button opens Apps & Connectors. */
+const MCP_URL = 'https://mcp.foodscape.blog/mcp';
+const CLAUDE_ADD = u => `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=${encodeURIComponent('TripBook & FlightView')}&connectorUrl=${encodeURIComponent(u)}`;
+const CHATGPT_ADD = 'https://chatgpt.com/#settings/Connectors';
+function agentHowTo(url = MCP_URL) {
+  return `<p class="set-note" style="margin:0 2px 14px">Ask Claude or ChatGPT about your flights (“when does my Lisbon flight land?”), or forward it a booking email and have it add the flights here and the bookings to your TripBook trip.</p>
+    <div style="display:grid;gap:10px;margin:0 0 14px">
+      <a class="btn black" data-ext href="${esc(CLAUDE_ADD(url))}" target="_blank" rel="noopener">Add to Claude</a>
+      <a class="btn" data-ext href="${CHATGPT_ADD}" target="_blank" rel="noopener">Add to ChatGPT</a>
+    </div>
+    <ol class="set-note" style="margin:0 0 14px;padding-left:22px;display:grid;gap:6px">
+      <li><b>Claude:</b> the button opens Claude’s “Add custom connector” with everything filled in. Tap Add, then Connect.</li>
+      <li><b>ChatGPT:</b> in Apps &amp; Connectors, turn on Developer mode under Advanced settings, choose Create, and paste the address below (authentication: OAuth).</li>
+      <li><b>Any other AI app</b> that connects to MCP servers: add a custom connector with this address.</li>
+      <li>Sign in with your TripBook account and choose whether it may only read, or read and add.</li>
+    </ol>
+    <div style="display:flex;gap:8px;align-items:center;margin:0 0 14px"><input class="field" readonly value="${esc(url)}" style="flex:1;min-width:0"><button type="button" class="btn" data-copy="${esc(url)}">${ic('copy')}Copy</button></div>
+    <p class="quiet" style="margin:0 2px 16px">An agent can add things but never change or delete them. What it adds shows as added by your agent, and you can delete it like anything else.</p>`;
+}
+/* In the iPhone app a new tab can't open: the link goes to iOS, which opens Claude, ChatGPT or Safari. */
+function bindAgentLinks(root) {
+  bindCopy(root);
+  root.querySelectorAll('[data-ext]').forEach(a => a.onclick = e => { if (NATIVE) { e.preventDefault(); location.href = a.href; } });
+}
+function agentsSheet() {
+  const when = t => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  openSheet({ title: 'Connect your AI assistant', left: 'Done', body: agentHowTo() + '<div class="agent-list"><p class="quiet">Loading connected agents…</p></div>', mount: api => {
+    bindAgentLinks(api.el);
+    const box = api.el.querySelector('.agent-list');
+    const load = async () => {
+      let r; try { r = await tbFetch('/api/me/agents'); } catch (e) { box.innerHTML = `<p class="quiet">${esc(e.message)}</p>`; return; }
+      box.innerHTML = `<div class="set-sec"><span>Connected</span></div>${r.agents.length ? `<div class="menu-list">${r.agents.map(g => `<div class="menu-item" style="cursor:default">${ic('connect')}<span>${esc(g.name)}<small>${g.canAdd ? 'Can read and add' : 'Can read'} · connected ${esc(when(g.connected))}</small></span><button type="button" class="btn" style="color:var(--accent-deep);min-height:36px" data-agent-off="${esc(g.id)}" data-agent-name="${esc(g.name)}">Disconnect</button></div>`).join('')}</div>` : '<p class="quiet">No agents connected yet.</p>'}`;
+    };
+    box.addEventListener('click', async e => {
+      const off = e.target.closest('[data-agent-off]'); if (!off) return; e.stopPropagation();
+      if (!(await confirmSheet(`Disconnect ${off.dataset.agentName}?`, 'It can no longer read or add to your trips and flights. What it added stays.', 'Disconnect'))) return;
+      try { await tbFetch(`/api/me/agents/${encodeURIComponent(off.dataset.agentOff)}`, { method: 'DELETE' }); toast('Disconnected'); } catch (err) { toast(err.message); }
+      load();
+    });
+    load();
+  } });
+}
+/* Shown once, the first time someone signed in opens FlightView on this device (kept when they sign out). */
+function agentsIntro() {
+  if (LS.get('fv:agents-intro') || SHARED) return;
+  LS.set('fv:agents-intro', '1');
+  openSheet({ title: 'New: use FlightView from your AI', left: 'Not now', body: agentHowTo(), mount: api => bindAgentLinks(api.el) });
 }
 function exportCSV() {
   const head = ['Date', 'Airline', 'Flight', 'From', 'To', 'Dep Terminal', 'Dep Gate', 'Arr Terminal', 'Arr Gate', 'Canceled', 'Diverted To', 'Gate Departure (Scheduled)', 'Gate Departure (Actual)', 'Gate Arrival (Scheduled)', 'Gate Arrival (Actual)', 'Aircraft Type Name', 'Tail Number', 'PNR', 'Seat', 'Cabin Class', 'Flight Reason', 'Notes', 'Distance (km)'];
