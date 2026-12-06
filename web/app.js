@@ -2144,10 +2144,10 @@ function agentHowTo(url = MCP_URL) {
       <li><b>Claude:</b> the button opens Claude’s “Add custom connector” with everything filled in. Tap Add, then Connect.</li>
       <li><b>ChatGPT:</b> in Apps &amp; Connectors, turn on Developer mode under Advanced settings, choose Create, and paste the address below (authentication: OAuth).</li>
       <li><b>Any other AI app</b> that connects to MCP servers: add a custom connector with this address.</li>
-      <li>Sign in with your TripBook account and choose whether it may only read, or read and add.</li>
+      <li>Sign in with your TripBook account and choose what it may do: read, add, and change and delete.</li>
     </ol>
     <div style="display:flex;gap:8px;align-items:center;margin:0 0 14px"><input class="field" readonly value="${esc(url)}" style="flex:1;min-width:0"><button type="button" class="btn" data-copy="${esc(url)}">${ic('copy')}Copy</button></div>
-    <p class="quiet" style="margin:0 2px 16px">An agent can add things but never change or delete them. What it adds shows as added by your agent, and you can delete it like anything else.</p>`;
+    <p class="quiet" style="margin:0 2px 16px">An agent changes or deletes things only when you ask it to, and only if you let it when connecting. What it adds or changes shows as done by your agent in the trip’s activity.</p>`;
 }
 function bindAgentLinks(root) {
   bindCopy(root);
@@ -2160,7 +2160,7 @@ function agentsSheet() {
     const box = api.el.querySelector('.agent-list');
     const load = async () => {
       let r; try { r = await tbFetch('/api/me/agents'); } catch (e) { box.innerHTML = `<p class="quiet">${esc(e.message)}</p>`; return; }
-      box.innerHTML = `<div class="set-sec"><span>Connected</span></div>${r.agents.length ? `<div class="menu-list">${r.agents.map(g => `<div class="menu-item" style="cursor:default">${ic('connect')}<span>${esc(g.name)}<small>${g.canAdd ? 'Can read and add' : 'Can read'} · connected ${esc(when(g.connected))}</small></span><button type="button" class="btn" style="color:var(--accent-deep);min-height:36px" data-agent-off="${esc(g.id)}" data-agent-name="${esc(g.name)}">Disconnect</button></div>`).join('')}</div>` : '<p class="quiet">No agents connected yet.</p>'}`;
+      box.innerHTML = `<div class="set-sec"><span>Connected</span></div>${r.agents.length ? `<div class="menu-list">${r.agents.map(g => `<div class="menu-item" style="cursor:default">${ic('connect')}<span>${esc(g.name)}<small>${g.canEdit ? 'Can read, add and change' : g.canAdd ? 'Can read and add' : 'Can read'} · connected ${esc(when(g.connected))}</small></span><button type="button" class="btn" style="color:var(--accent-deep);min-height:36px" data-agent-off="${esc(g.id)}" data-agent-name="${esc(g.name)}">Disconnect</button></div>`).join('')}</div>` : '<p class="quiet">No agents connected yet.</p>'}`;
     };
     box.addEventListener('click', async e => {
       const off = e.target.closest('[data-agent-off]'); if (!off) return; e.stopPropagation();
