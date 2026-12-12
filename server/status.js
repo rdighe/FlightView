@@ -88,7 +88,13 @@ export async function refreshFlight(env, f, now = Date.now(), { manual = false }
     let leg = null;
     try { leg = await flightstatsLeg(env, f, fsTtl); }
     catch (e) { if (!(e instanceof UpstreamError)) throw e; console.error(e.message); failed.push('flightstats'); } // AeroDataBox or the clock below
-    if (leg && leg.from.iata === f.from?.iata) { if (leg.fs_id) f.fs_id = leg.fs_id; return done('flightstats', applyLeg(f, leg)); }
+    if (leg && leg.from.iata === f.from?.iata) {
+      if (leg.fs_id) f.fs_id = leg.fs_id;
+      applyLeg(f, leg);
+      const also = await adbTopUp(env, f, now, manual, fsTtl);
+      if (also === 'failed') failed.push('aerodatabox');
+      return done(also === 'used' ? 'flightstats+aerodatabox' : 'flightstats');
+    }
   }
   const ttl = env.AERODATABOX_KEY ? ttlOf() : 0;
   if (ttl) {
@@ -100,6 +106,31 @@ export async function refreshFlight(env, f, now = Date.now(), { manual = false }
   }
   if (!(f.status === 'arrived' && hasLanded(f))) f.status = clockStatus(f, now);
   return done('clock');
+}
+
+/* FlightStats' public pages lag the airline: gates show up there late (UA 1011 had none hours before boarding while the
+   airline had one) and its arrival estimate is its own. So close to the flight AeroDataBox is asked too (shared, cached
+   answer): it fills gates, terminals and the belt FlightStats lacks, and the airline's own revised times win over
+   FlightStats' estimates. Returns 'used', 'failed' or ''. Only from 6 hours before departure until landing (quota),
+   or when the person presses Refresh. */
+export function adbMerge(f, leg) {
+  let used = false;
+  for (const k of ['dep_terminal', 'dep_gate', 'arr_terminal', 'arr_gate', 'baggage']) if (leg[k] && !f[k]) { f[k] = leg[k]; used = true; }
+  const air = leg._airline_est || {};
+  if (!f.act_dep && air.dep && leg.est_dep && leg.est_dep !== f.est_dep) { f.est_dep = leg.est_dep; used = true; }
+  if (!f.act_arr && air.arr && leg.est_arr && leg.est_arr !== f.est_arr) { f.est_arr = leg.est_arr; used = true; }
+  if (used) saneTimes(f);
+  return used;
+}
+async function adbTopUp(env, f, now, manual, ttl) {
+  if (!env.AERODATABOX_KEY || hasLanded(f) || f.status === 'cancelled') return '';
+  const dep = depMs(f);
+  if (!manual && !(dep - now < 6 * HOUR && now < arrMs(f) + HOUR)) return '';
+  let legs;
+  try { legs = await aerodataboxLookup(env, f.number, f.date, manual ? Math.max(ttl, 120) : Math.max(ttl, 300)); }
+  catch (e) { if (!(e instanceof UpstreamError)) throw e; console.error(e.message); return 'failed'; }
+  const leg = matchLeg(f, legs);
+  return leg && leg.from.iata === f.from?.iata && adbMerge(f, leg) ? 'used' : '';
 }
 
 /* ---------- where's my plane ---------- */

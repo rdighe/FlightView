@@ -851,7 +851,7 @@ async function refreshFlight(f, manual) {
 }
 /* What a refresh by hand found, in a word: where the times came from, or that the sources didn't answer. */
 function refreshNote(f) {
-  const c = f.checked || {}, who = { flightstats: 'FlightStats', aerodatabox: 'AeroDataBox' }[c.source];
+  const c = f.checked || {}, who = { flightstats: 'FlightStats', aerodatabox: 'AeroDataBox', 'flightstats+aerodatabox': 'FlightStats and AeroDataBox' }[c.source];
   if (who) return `Updated from ${who} just now`;
   if (c.failed?.length) return 'Flight data didn’t answer; times are the last known. Try again in a minute.';
   if (!CONFIG.liveStatus) return 'Status updated from the clock';

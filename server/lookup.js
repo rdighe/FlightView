@@ -145,6 +145,8 @@ function adbFlight(f, date) {
     distance_km: distanceKm(from, to) ?? (isFinite(f.greatCircleDistance?.km) ? Math.round(f.greatCircleDistance.km) : null),
     duration_min: durationMin(sched_dep, sched_arr), source: 'aerodatabox',
     // Not part of the stored Flight: used by the inbound-aircraft lookup.
+    // Which estimates are the airline's own (revisedTime), not AeroDataBox's model: refreshFlight prefers those.
+    _airline_est: { dep: !!adbTime(d, 'revisedTime'), arr: !!adbTime(a, 'revisedTime') },
     _callsign: str(f.callSign).replace(/\s/g, ''), _codeshare: f.codeshareStatus === 'IsCodeshared',
     _position: loc ? { lat: loc.lat, lon: loc.lon, alt_ft: loc.pressureAltitude?.feet ?? loc.altitude?.feet ?? null, gs_kt: loc.groundSpeed?.kt ?? null,
       track: loc.trueTrack?.deg ?? null, on_ground: false, at: iso(loc.reportedAtUtc) } : null

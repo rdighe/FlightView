@@ -6,7 +6,7 @@
 //     24 h of departure or in the air (within the quota rules in status.js), compares them with what was last pushed
 //     (fv_notify_log, so nothing is sent twice) and sends through the Expo push service (no key needed).
 import { aerodataboxLookup, pruneAdbCache, UpstreamError } from './lookup.js';
-import { applyLeg, arrMs, connections, depMs, hasDeparted, hasLanded, matchLeg, refreshTtl } from './status.js';
+import { adbMerge, applyLeg, arrMs, connections, depMs, hasDeparted, hasLanded, matchLeg, refreshTtl } from './status.js';
 import { flightstatsLeg, fsEnabled } from './flightstats.js';
 import { friendWatchers } from './friends.js';
 import { pushLiveActivities } from './liveactivity.js';
@@ -176,15 +176,20 @@ export async function runAlerts(env, now = Date.now()) {
     for (const f of flights.filter(near)) { const ttl = refreshTtl(f, now); if (!ttl) continue; const k = `${f.number}|${f.date}`; const g = groups.get(k) || { ttl, list: [] }; g.ttl = Math.min(g.ttl, ttl); g.list.push(f); groups.set(k, g); }
     const order = [...groups].sort((x, y) => x[1].ttl - y[1].ttl).slice(0, MAX_FETCHES);
     await Promise.all(order.map(async ([k, g]) => {
-      const [number, date] = k.split('|'), left = [];
+      const [number, date] = k.split('|'), left = [], topUp = [];
       for (const f of g.list) {
         let leg = null;
         if (fsEnabled(env)) { try { leg = await flightstatsLeg(env, f, g.ttl); } catch (e) { if (!(e instanceof UpstreamError)) throw e; console.error(e.message); } }
-        if (leg && leg.from.iata === f.from?.iata) { if (leg.fs_id) f.fs_id = leg.fs_id; applyLeg(f, leg); } else left.push(f);
+        if (leg && leg.from.iata === f.from?.iata) {
+          if (leg.fs_id) f.fs_id = leg.fs_id; applyLeg(f, leg);
+          // Close to the flight AeroDataBox fills what FlightStats lacks (gates, the airline's own times): status.js adbMerge.
+          if (!hasLanded(f) && f.status !== 'cancelled' && depMs(f) - now < 6 * HOUR) topUp.push(f);
+        } else left.push(f);
       }
-      if (!left.length || !env.AERODATABOX_KEY) return;
-      let legs; try { legs = await aerodataboxLookup(env, number, date, g.ttl); } catch (e) { if (!(e instanceof UpstreamError)) throw e; console.error(e.message); return; }
+      if (!(left.length || topUp.length) || !env.AERODATABOX_KEY) return;
+      let legs; try { legs = await aerodataboxLookup(env, number, date, Math.max(g.ttl, topUp.length && !left.length ? 300 : 0)); } catch (e) { if (!(e instanceof UpstreamError)) throw e; console.error(e.message); return; }
       for (const f of left) { const leg = matchLeg(f, legs); if (leg) applyLeg(f, leg); }
+      for (const f of topUp) { const leg = matchLeg(f, legs); if (leg && leg.from.iata === f.from?.iata) adbMerge(f, leg); }
     }));
     const saves = [];
     for (const f of flights) {
