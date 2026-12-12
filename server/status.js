@@ -66,26 +66,40 @@ export function applyLeg(f, leg) {
   return f;
 }
 
-/** Fresh times, gates and status for one flight: AeroDataBox within the quota rules (shared with everyone on the same
- *  flight), else the clock. */
-export async function refreshFlight(env, f, now = Date.now()) {
-  const fsTtl = fsEnabled(env) ? refreshTtl(f, now) : 0;
+/** How old (seconds) a shared answer may be when the person presses Refresh: a minute, for any flight from two months
+ *  out until 12 hours after it lands (the automatic rules in refreshTtl are for the cron and the open screen). 0 when
+ *  there is nothing to ask about (no number, or long over). */
+export function manualTtl(f, now = Date.now()) {
+  if (!f.number || !f.date) return 0;
+  const dep = depMs(f), arr = arrMs(f);
+  if (!isFinite(dep) || dep - now > 60 * DAY) return 0;
+  if (isFinite(arr) && now > arr + 12 * HOUR) return 0;
+  return 60;
+}
+
+/** Fresh times, gates and status for one flight: FlightStats, then AeroDataBox (both shared with everyone on the same
+ *  flight: within the quota rules, or at most a minute old when the person pressed Refresh), else the clock. Records
+ *  what it found in f.checked: { at, source (flightstats, aerodatabox or clock), failed (a source that didn't answer) }. */
+export async function refreshFlight(env, f, now = Date.now(), { manual = false } = {}) {
+  const ttlOf = () => (manual ? manualTtl(f, now) : refreshTtl(f, now));
+  const failed = [], done = (source, x = f) => { x.checked = { at: now, source, ...(failed.length ? { failed } : {}) }; return x; };
+  const fsTtl = fsEnabled(env) ? ttlOf() : 0;
   if (fsTtl) {
     let leg = null;
     try { leg = await flightstatsLeg(env, f, fsTtl); }
-    catch (e) { if (!(e instanceof UpstreamError)) throw e; console.error(e.message); } // AeroDataBox or the clock below
-    if (leg && leg.from.iata === f.from?.iata) { if (leg.fs_id) f.fs_id = leg.fs_id; return applyLeg(f, leg); }
+    catch (e) { if (!(e instanceof UpstreamError)) throw e; console.error(e.message); failed.push('flightstats'); } // AeroDataBox or the clock below
+    if (leg && leg.from.iata === f.from?.iata) { if (leg.fs_id) f.fs_id = leg.fs_id; return done('flightstats', applyLeg(f, leg)); }
   }
-  const ttl = env.AERODATABOX_KEY ? refreshTtl(f, now) : 0;
+  const ttl = env.AERODATABOX_KEY ? ttlOf() : 0;
   if (ttl) {
     let legs = [];
-    try { legs = await aerodataboxLookup(env, f.number, f.date, ttl); }
-    catch (e) { if (!(e instanceof UpstreamError)) throw e; console.error(e.message); } // fall back to the clock below
+    try { legs = await aerodataboxLookup(env, f.number, f.date, manual ? Math.max(ttl, 120) : ttl); }
+    catch (e) { if (!(e instanceof UpstreamError)) throw e; console.error(e.message); failed.push('aerodatabox'); } // fall back to the clock below
     const leg = matchLeg(f, legs);
-    if (leg) return applyLeg(f, leg);
+    if (leg) return done('aerodatabox', applyLeg(f, leg));
   }
   if (!(f.status === 'arrived' && hasLanded(f))) f.status = clockStatus(f, now);
-  return f;
+  return done('clock');
 }
 
 /* ---------- where's my plane ---------- */

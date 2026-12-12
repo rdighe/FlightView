@@ -308,7 +308,7 @@ export async function handleApi(req, env, url) {
       if (M === 'GET') return json({ flight: f });
     }
 
-    if (sub === 'refresh' && M === 'POST') return json({ flight: await saveFlight(env, me, await refreshFlight(env, f)) });
+    if (sub === 'refresh' && M === 'POST') return json({ flight: await saveFlight(env, me, await refreshFlight(env, f, Date.now(), { manual: url.searchParams.get('manual') === '1' })) });
     if (sub === 'inbound' && M === 'GET') return json(await inboundFor(env, f));
 
     if (sub === 'share') {

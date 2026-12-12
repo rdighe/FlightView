@@ -842,11 +842,20 @@ async function refreshFlight(f, manual) {
   if (!f) return; LAST_REFRESH[f.id] = now();
   const btn = manual && $('[data-act="refresh"]'); btn?.classList.add('spin');
   try {
-    const { flight } = await apiFetch(`/api/flights/${f.id}/refresh`, { method: 'POST' });
+    // Refresh by hand asks the flight-data sources again (answers at most a minute old); the automatic one keeps to the quota rules.
+    const { flight } = await apiFetch(`/api/flights/${f.id}/refresh${manual ? '?manual=1' : ''}`, { method: 'POST' });
     noticeChanges(f, flight); replaceFlight(flight);
-    if (manual) toast(CONFIG.liveStatus ? 'Status updated' : 'Status updated from the clock');
+    if (manual) toast(refreshNote(flight));
   } catch (e) { if (manual) toast(e.message); }
   finally { btn?.classList.remove('spin'); }
+}
+/* What a refresh by hand found, in a word: where the times came from, or that the sources didn't answer. */
+function refreshNote(f) {
+  const c = f.checked || {}, who = { flightstats: 'FlightStats', aerodatabox: 'AeroDataBox' }[c.source];
+  if (who) return `Updated from ${who} just now`;
+  if (c.failed?.length) return 'Flight data didn’t answer; times are the last known. Try again in a minute.';
+  if (!CONFIG.liveStatus) return 'Status updated from the clock';
+  return depT(f) - now() > 60 * DAY ? 'Live status starts two months before the flight' : 'This flight has landed; its times are final';
 }
 function noticeChanges(a, b) {
   if (!a || !b) return;
